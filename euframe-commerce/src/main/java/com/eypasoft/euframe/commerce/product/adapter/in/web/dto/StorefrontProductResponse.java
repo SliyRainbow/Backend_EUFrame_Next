@@ -156,18 +156,6 @@ public record StorefrontProductResponse(
             Integer stockQuantity
     ) { }
 
-    /**
-     * 列表页只需要一张卡片所需的字段，因此不带规格明细、图册与参数。
-     *
-     * <p>一页二十件商品、每件若干规格若干张图，把明细全塞进列表响应是几倍的传输量，
-     * 而卡片上只显示封面与一个"起售价"。</p>
-     */
-    public StorefrontProductResponse withoutSkus() {
-        return new StorefrontProductResponse(id, categoryId, title, subtitle, null,
-                coverUrl, null, listedAt, merchantId, merchantName, merchantAvatarUrl, minPriceAmount, minPricePoints,
-                originalAmount, originalPoints, skuCount, soldOut, List.of(), List.of(), List.of(), productDiscount);
-    }
-
     /** 一行商品参数。 */
     public record ProductAttributeResponse(String name, String value) {
     }

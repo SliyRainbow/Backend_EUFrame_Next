@@ -48,34 +48,30 @@ class StorefrontProductResponseTest {
     }
 
     @Test
-    void theSellersNameAndAvatarRideAlongInBothTheListAndTheDetailShape() {
+    void theSellersNameAndAvatarRideAlongInTheDetailShape() {
         StorefrontProductResponse detail = responseOf(sku(1L, "默认", "20.00", null, true));
 
         assertThat(detail.merchantName()).isEqualTo("夜流的小铺");
         assertThat(detail.merchantAvatarUrl()).isEqualTo("https://cdn.example.com/shop.png");
-        // 列表卡片也画店铺头像：瘦身时不能把它一起裁掉
-        assertThat(detail.withoutSkus().merchantAvatarUrl()).isEqualTo("https://cdn.example.com/shop.png");
     }
 
     @Test
-    void pointsOriginalPriceMatchesTheLowestPointsSkuAndSurvivesListProjection() {
+    void pointsOriginalPriceMatchesTheLowestPointsSku() {
         var sale = new ProductDiscount(1L, "消费立减", new BigDecimal("0.50"), NOW, null);
         var cheapest = new ProductSkuView(1L, null, "默认", null, 499L, null, 10, 0, true, null, null, 998L);
         var other = new ProductSkuView(2L, null, "大号", null, 1500L, null, 10, 1, true, null, null, 3000L);
         var detail = responseOf(sale, cheapest, other);
         assertThat(detail.originalPoints()).isEqualTo(998L);
-        assertThat(detail.withoutSkus().originalPoints()).isEqualTo(998L);
         assertThat(responseOf(cheapest, other).originalPoints()).isNull();
     }
 
     @Test
-    void aRunningProductDiscountRidesAlongInBothShapesSoTheCardCanShowABadge() {
+    void aRunningProductDiscountRidesAlong() {
         ProductDiscount sale = new ProductDiscount(1L, null, new BigDecimal("0.85"), NOW, NOW.plusSeconds(3600));
         StorefrontProductResponse detail = responseOf(sale, sku(1L, "默认", "17.00", "20.00", true));
 
         assertThat(detail.productDiscount().rate()).isEqualByComparingTo("0.85");
         assertThat(detail.productDiscount().endsAt()).isEqualTo(NOW.plusSeconds(3600));
-        assertThat(detail.withoutSkus().productDiscount()).isEqualTo(detail.productDiscount());
         assertThat(responseOf(sku(1L, "默认", "20.00", null, true)).productDiscount()).isNull();
     }
 
@@ -116,22 +112,6 @@ class StorefrontProductResponseTest {
         // 停用规格对买家不存在，不能拿它的 1 元当起售价，更不能拿它的 99 当划线价
         assertThat(response.minPriceAmount()).isEqualByComparingTo("20.00");
         assertThat(response.originalAmount()).isEqualByComparingTo("30.00");
-    }
-
-    @Test
-    void listVariantKeepsTheCardFieldsButDropsTheDetailPayload() {
-        StorefrontProductResponse detail = responseOf(sku(1L, "默认", "20.00", "30.00", true));
-        StorefrontProductResponse response = detail.withoutSkus();
-
-        assertThat(detail.videoUrl()).isEqualTo("/api/v1/media/5698/content");
-        // 卡片要画的派生值必须活过 withoutSkus——否则列表页永远没有划线价和规格数
-        assertThat(response.minPriceAmount()).isEqualByComparingTo("20.00");
-        assertThat(response.originalAmount()).isEqualByComparingTo("30.00");
-        assertThat(response.skuCount()).isEqualTo(1);
-        assertThat(response.videoUrl()).isNull();
-        assertThat(response.skus()).isEmpty();
-        assertThat(response.imageUrls()).isEmpty();
-        assertThat(response.attributes()).isEmpty();
     }
 
     @Test
@@ -191,6 +171,8 @@ class StorefrontProductResponseTest {
                 new ProductPersistencePort.ActiveSkuPricing(new BigDecimal("10.02"), 102L, null, 5),
                 new ProductPersistencePort.ActiveSkuPricing(new BigDecimal("20.00"), 300L, new BigDecimal("50.00"), 5));
 
+        assertThat(response.merchantName()).isEqualTo("夜流的小铺");
+        assertThat(response.merchantAvatarUrl()).isEqualTo("https://cdn.example.com/shop.png");
         assertThat(response.minPriceAmount()).isEqualByComparingTo("5.01");
         assertThat(response.originalAmount()).isEqualByComparingTo("10.02");
         assertThat(response.minPricePoints()).isEqualTo(51L);

@@ -10,7 +10,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** 商户与后台看到的商品：编辑表单要原样带回的东西一样不能少，处置人只给后台。 */
+/** 商户看到的商品：编辑表单要原样带回的东西一样不能少，处置人不向商户披露。 */
 class ProductResponseTest {
 
     private static final ProductView PRODUCT = new ProductView(1L, 11L, 3L, "抱枕", null, null, null,
@@ -30,13 +30,5 @@ class ProductResponseTest {
         assertThat(response.attributes()).containsExactly(new ProductAttributeView("尺寸", "40×80cm"));
         assertThat(response.categoryId()).isEqualTo(3L);
         assertThat(response.reviewerUserId()).isNull();
-    }
-
-    @Test
-    void theAdminAlsoSeesWhoDecided() {
-        ProductResponse response = ProductResponse.ofAdmin(PRODUCT);
-
-        assertThat(response.imageUrls()).hasSize(2);
-        assertThat(response.reviewerUserId()).isEqualTo(42L);
     }
 }
