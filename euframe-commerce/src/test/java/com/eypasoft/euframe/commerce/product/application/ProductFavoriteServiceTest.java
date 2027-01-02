@@ -24,7 +24,6 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -257,7 +256,6 @@ class ProductFavoriteServiceTest {
         assertThat(page.totalElements()).isEqualTo(3);
 
         verify(mockProducts).findListedCardsByIds(List.of(30L, 20L, 10L));
-        verify(mockProducts, never()).findListedByIds(any());
         verify(mockProducts, never()).findById(anyLong());
     }
 

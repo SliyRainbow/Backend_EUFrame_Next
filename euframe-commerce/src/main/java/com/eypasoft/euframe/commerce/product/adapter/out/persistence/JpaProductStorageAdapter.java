@@ -363,12 +363,6 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
     }
 
     @Override
-    public List<Product> findListedByIds(Collection<Long> productIds) {
-        if (productIds == null || productIds.isEmpty()) return List.of();
-        return toDomainBatch(products.findByIdInAndStatus(productIds, ProductStatus.LISTED.name()));
-    }
-
-    @Override
     public List<Long> findAvailableLatestIds(int limit) {
         return limit <= 0 ? List.of() : products.findAvailableLatestIds(PageRequest.of(0, limit));
     }
