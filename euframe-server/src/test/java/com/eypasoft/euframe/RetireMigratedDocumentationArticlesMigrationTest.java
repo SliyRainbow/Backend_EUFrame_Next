@@ -3,7 +3,7 @@ package com.eypasoft.euframe;
 import com.eypasoft.euframe.testsupport.PostgresTestImage;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.sql.DriverManager;
 
@@ -17,7 +17,7 @@ class RetireMigratedDocumentationArticlesMigrationTest {
 
     @Test
     void softDeletesOnlyMigratedDocumentationArticlesAndPreservesRegularWorks() throws Exception {
-        try (var postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
+        try (var postgres = new PostgreSQLContainer(PostgresTestImage.NAME)) {
             postgres.start();
             migrate(postgres, "142");
             try (var connection = DriverManager.getConnection(
@@ -73,7 +73,7 @@ class RetireMigratedDocumentationArticlesMigrationTest {
         }
     }
 
-    private static void migrate(PostgreSQLContainer<?> database, String target) {
+    private static void migrate(PostgreSQLContainer database, String target) {
         Flyway.configure()
                 .dataSource(database.getJdbcUrl(), database.getUsername(), database.getPassword())
                 .locations("classpath:db/migration")

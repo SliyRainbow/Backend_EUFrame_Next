@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.util.Map;
 
@@ -29,7 +29,7 @@ class LiteratureChapterMigrationTest {
 
     @Test
     void turnsEachLegacyBodyIntoTheFirstChapterKeepingTotalsImagesAndSearch() {
-        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
+        try (PostgreSQLContainer postgres = new PostgreSQLContainer(PostgresTestImage.NAME)) {
             postgres.start();
             var source = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
             Flyway.configure().dataSource(source).target("79").load().migrate();
@@ -136,7 +136,7 @@ class LiteratureChapterMigrationTest {
      */
     @Test
     void refusesToFoldUnpublishedChaptersIntoAPublishedWork() {
-        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
+        try (PostgreSQLContainer postgres = new PostgreSQLContainer(PostgresTestImage.NAME)) {
             postgres.start();
             var source = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
             Flyway.configure().dataSource(source).target("80").load().migrate();

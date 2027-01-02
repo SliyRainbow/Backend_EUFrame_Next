@@ -4,6 +4,7 @@ import com.eypasoft.euframe.common.concurrent.ParallelReads;
 import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageSizePolicy;
+import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.common.exception.FailureReason;
 import com.eypasoft.euframe.common.service.RuntimeSettingsProvider;
 import com.eypasoft.euframe.content.api.SearchContentUseCase;
@@ -30,6 +31,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.function.Function;
 
 @Service
 public class SearchService {
@@ -206,31 +208,15 @@ public class SearchService {
         RuntimeSettingsProvider.FeatureModules modules = requireSearchEnabled();
         var window = PageSizePolicy.PUBLIC.fromOneBased(page, size);
         if (tag != null && !tag.isBlank()) {
-            ArticleType parsed = parseType(type);
-            requireContentTypeAllowed(modules, parsed);
-            if (parsed == null && "00000".equals(modules.contentMask())) {
-                return PageResult.empty(window.number(), window.size());
-            }
-            return toContentViews(content.byTag(tag, keyword, parsed, page, size, viewerRating));
+            return searchAllowedContent(modules, type, window,
+                    parsed -> content.byTag(tag, keyword, parsed, page, size, viewerRating));
         }
-        if ("USER".equalsIgnoreCase(type)) {
-            return toSearchUserViews(accounts.searchPublic(keyword, window.number(), window.size()));
+        PageResult<?> nonContent = searchNonContentType(keyword, type, page, size, window, viewer, modules);
+        if (nonContent != null) {
+            return nonContent;
         }
-        if ("TOPIC".equalsIgnoreCase(type) || "FORUM".equalsIgnoreCase(type)) {
-            if (!modules.community()) {
-                throw new BusinessException(FailureReason.MODULE_DISABLED, "forum.module_disabled", "社区论坛暂未开放");
-            }
-            if (!isAuthenticated(viewer) && !RuntimeSettingsProvider.CommunityPolicy.of(runtimeSettings).allowGuestView()) {
-                throw new BusinessException(401, "api.authentication_required", "请先登录");
-            }
-            return forum.search(keyword, page, size, viewer);
-        }
-        ArticleType parsed = parseType(type);
-        requireContentTypeAllowed(modules, parsed);
-        if (parsed == null && "00000".equals(modules.contentMask())) {
-            return PageResult.empty(window.number(), window.size());
-        }
-        return toContentViews(content.search(keyword, parsed, page, size, false, viewerRating));
+        return searchAllowedContent(modules, type, window,
+                parsed -> content.search(keyword, parsed, page, size, false, viewerRating));
     }
 
     public PageResult<?> searchByType(
@@ -261,33 +247,62 @@ public class SearchService {
             return PageResult.empty(window.number(), window.size());
         }
         if (validated.tags().isEmpty() && validated.excludeTags().isEmpty()) {
-            if ("USER".equalsIgnoreCase(type)) {
-                return toSearchUserViews(accounts.searchPublic(keyword, window.number(), window.size()));
-            }
-            if ("TOPIC".equalsIgnoreCase(type) || "FORUM".equalsIgnoreCase(type)) {
-                if (!modules.community()) {
-                    throw new BusinessException(FailureReason.MODULE_DISABLED, "forum.module_disabled", "社区论坛暂未开放");
-                }
-                if (!isAuthenticated(viewer) && !RuntimeSettingsProvider.CommunityPolicy.of(runtimeSettings).allowGuestView()) {
-                    throw new BusinessException(401, "api.authentication_required", "请先登录");
-                }
-                return forum.search(keyword, page, size, viewer);
+            PageResult<?> nonContent = searchNonContentType(keyword, type, page, size, window, viewer, modules);
+            if (nonContent != null) {
+                return nonContent;
             }
         }
+        return searchAllowedContent(modules, type, window, parsed -> content.search(
+                new ContentSearchCriteria(
+                        validated.keyword(),
+                        parsed,
+                        validated.sort(),
+                        validated.publishedWithin(),
+                        validated.tags(),
+                        validated.excludeTags()
+                ),
+                page,
+                size,
+                viewerRating
+        ));
+    }
+
+    private PageResult<?> searchNonContentType(
+            String keyword,
+            String type,
+            int page,
+            int size,
+            PageWindow window,
+            ForumSearchViewer viewer,
+            RuntimeSettingsProvider.FeatureModules modules
+    ) {
+        if ("USER".equalsIgnoreCase(type)) {
+            return toSearchUserViews(accounts.searchPublic(keyword, window.number(), window.size()));
+        }
+        if ("TOPIC".equalsIgnoreCase(type) || "FORUM".equalsIgnoreCase(type)) {
+            if (!modules.community()) {
+                throw new BusinessException(FailureReason.MODULE_DISABLED, "forum.module_disabled", "社区论坛暂未开放");
+            }
+            if (!isAuthenticated(viewer) && !RuntimeSettingsProvider.CommunityPolicy.of(runtimeSettings).allowGuestView()) {
+                throw new BusinessException(401, "api.authentication_required", "请先登录");
+            }
+            return forum.search(keyword, page, size, viewer);
+        }
+        return null;
+    }
+
+    private PageResult<SearchResponse.ContentItemView> searchAllowedContent(
+            RuntimeSettingsProvider.FeatureModules modules,
+            String type,
+            PageWindow window,
+            Function<ArticleType, PageResult<ContentSearchView.Item>> query
+    ) {
         ArticleType parsed = parseType(type);
         requireContentTypeAllowed(modules, parsed);
         if (parsed == null && "00000".equals(modules.contentMask())) {
             return PageResult.empty(window.number(), window.size());
         }
-        ContentSearchCriteria criteria = new ContentSearchCriteria(
-                validated.keyword(),
-                parsed,
-                validated.sort(),
-                validated.publishedWithin(),
-                validated.tags(),
-                validated.excludeTags()
-        );
-        return toContentViews(content.search(criteria, page, size, viewerRating));
+        return toContentViews(query.apply(parsed));
     }
 
     private RuntimeSettingsProvider.FeatureModules requireSearchEnabled() {

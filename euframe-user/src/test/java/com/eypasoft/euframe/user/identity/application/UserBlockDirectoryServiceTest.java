@@ -7,9 +7,12 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -70,6 +73,25 @@ class UserBlockDirectoryServiceTest {
         when(blocks.findBlockedUserIds(EDITOR, UserBlockDirectoryService.MAX_LIMIT)).thenReturn(List.of(BLOCKED));
         when(accounts.findById(EDITOR)).thenReturn(Optional.of(account(EDITOR, "EDITOR")));
         assertThat(service.blockedUserIdsForViewer(EDITOR)).isEmpty();
+    }
+
+    @Test
+    void blockerIdsOfBatchesQueryAndChecksStaffOncePerActor() {
+        assertThat(service.blockerIdsOf(List.of(), BLOCKED)).isEmpty();
+        assertThat(service.blockerIdsOf(List.of(BLOCKED, 0L, -1L), BLOCKED)).isEmpty();
+        verifyNoInteractions(blocks, accounts);
+
+        when(blocks.findBlockerIdsForBlocked(Set.of(BLOCKER, 11L, 12L), BLOCKED)).thenReturn(Set.of(BLOCKER, 12L));
+        when(accounts.findById(BLOCKED)).thenReturn(Optional.of(account(BLOCKED, "USER")));
+        assertThat(service.blockerIdsOf(List.of(BLOCKER, 11L, 12L, BLOCKED), BLOCKED))
+                .containsExactlyInAnyOrder(BLOCKER, 12L);
+        verify(blocks, times(1)).findBlockerIdsForBlocked(Set.of(BLOCKER, 11L, 12L), BLOCKED);
+        verify(accounts, times(1)).findById(BLOCKED);
+
+        when(blocks.findBlockerIdsForBlocked(Set.of(BLOCKER, 11L), ADMIN)).thenReturn(Set.of(BLOCKER));
+        when(accounts.findById(ADMIN)).thenReturn(Optional.of(account(ADMIN, "ADMIN")));
+        assertThat(service.blockerIdsOf(List.of(BLOCKER, 11L), ADMIN)).isEmpty();
+        verify(accounts, times(1)).findById(ADMIN);
     }
 
     private static IdentityAccount account(long id, String role) {

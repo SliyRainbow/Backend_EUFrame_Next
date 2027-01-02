@@ -8,9 +8,11 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 @Repository
@@ -35,12 +37,21 @@ public class JpaGrowthRewardAdapter implements GrowthRewardPersistencePort {
     }
 
     @Override
-    public Map<String, Long> taskCompletions(Long userId, Instant since) {
-        Map<String, Long> counts = new HashMap<>();
-        for (var row : rewards.countByTaskSince(userId, since)) {
-            if (row.getTaskCode() != null) counts.merge(row.getTaskCode(), row.getDone(), Math::max);
+    public Map<String, TaskCompletionSummary> taskCompletionSummaries(
+            Long userId, Collection<String> taskCodes, Instant startOfToday) {
+        if (taskCodes == null || taskCodes.isEmpty()) return Map.of();
+        List<String> validCodes = taskCodes.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (validCodes.isEmpty()) return Map.of();
+        Map<String, TaskCompletionSummary> summaries = new HashMap<>();
+        for (var row : rewards.summarizeByTask(userId, validCodes, startOfToday)) {
+            if (row.getTaskCode() != null) {
+                summaries.put(row.getTaskCode(), new TaskCompletionSummary(row.getTodayDone(), row.getTotalDone()));
+            }
         }
-        return Map.copyOf(counts);
+        return Map.copyOf(summaries);
     }
 
     @Override

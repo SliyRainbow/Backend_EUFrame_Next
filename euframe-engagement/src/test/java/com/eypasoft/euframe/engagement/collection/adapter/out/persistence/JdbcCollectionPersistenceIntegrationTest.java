@@ -10,6 +10,13 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.groups.Tuple.tuple;
@@ -190,6 +197,88 @@ class JdbcCollectionPersistenceIntegrationTest {
 
         assertThat(secondId).isEqualTo(firstId);
         assertThat(afterTuple).isEqualTo(beforeTuple);
+    }
+
+    @Test
+    void concurrentEnsureDefaultCollectionCallsSucceedWithoutUniqueConstraintViolations() throws Exception {
+        int rounds = 40;
+        int concurrency = 8;
+        var executor = Executors.newFixedThreadPool(concurrency);
+        try {
+            for (int round = 0; round < rounds; round++) {
+                jdbc.update("DELETE FROM collection.user_collection WHERE owner_id = ?", USER_ID);
+                CountDownLatch ready = new CountDownLatch(concurrency);
+                CountDownLatch start = new CountDownLatch(1);
+                List<Future<Long>> futures = new ArrayList<>();
+                for (int i = 0; i < concurrency; i++) {
+                    Callable<Long> task = () -> {
+                        ready.countDown();
+                        assertThat(start.await(10, TimeUnit.SECONDS)).isTrue();
+                        return persistence.ensureDefaultCollection(USER_ID);
+                    };
+                    futures.add(executor.submit(task));
+                }
+                assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+                start.countDown();
+
+                Long expectedId = null;
+                for (Future<Long> future : futures) {
+                    long id = future.get(20, TimeUnit.SECONDS);
+                    assertThat(id).isPositive();
+                    if (expectedId == null) {
+                        expectedId = id;
+                    } else {
+                        assertThat(id).isEqualTo(expectedId);
+                    }
+                }
+                assertThat(jdbc.queryForObject(
+                        "SELECT count(*) FROM collection.user_collection WHERE owner_id = ? AND is_default",
+                        Integer.class, USER_ID)).isEqualTo(1);
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void concurrentSetDefaultVisibilityAndEnsureDefaultCollectionSucceedWithoutConflicts() throws Exception {
+        int rounds = 20;
+        int concurrency = 8;
+        var executor = Executors.newFixedThreadPool(concurrency);
+        try {
+            for (int round = 0; round < rounds; round++) {
+                jdbc.update("DELETE FROM collection.user_collection WHERE owner_id = ?", USER_ID);
+                CountDownLatch ready = new CountDownLatch(concurrency);
+                CountDownLatch start = new CountDownLatch(1);
+                List<Future<Void>> futures = new ArrayList<>();
+                for (int i = 0; i < concurrency; i++) {
+                    final boolean updateVisibility = i % 2 == 0;
+                    Callable<Void> task = () -> {
+                        ready.countDown();
+                        assertThat(start.await(10, TimeUnit.SECONDS)).isTrue();
+                        if (updateVisibility) {
+                            persistence.setDefaultVisibility(USER_ID, CollectionVisibility.PUBLIC);
+                        } else {
+                            assertThat(persistence.ensureDefaultCollection(USER_ID)).isPositive();
+                        }
+                        return null;
+                    };
+                    futures.add(executor.submit(task));
+                }
+                assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+                start.countDown();
+
+                for (Future<Void> future : futures) {
+                    future.get(20, TimeUnit.SECONDS);
+                }
+                assertThat(jdbc.queryForObject(
+                        "SELECT count(*) FROM collection.user_collection WHERE owner_id = ? AND is_default",
+                        Integer.class, USER_ID)).isEqualTo(1);
+                assertThat(persistence.defaultVisibility(USER_ID)).isEqualTo(CollectionVisibility.PUBLIC);
+            }
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     private void user(long id) {

@@ -815,4 +815,67 @@ class CheckoutServiceTest {
         verify(spyingOrders, times(2)).existsByOrderNo(anyString());
         verify(spyingOrders, never()).findByOrderNo(anyString());
     }
+
+    @Test
+    void multiMerchantMultiLineCheckoutBatchesSaveAllNewAndPreservesIdsShipmentsAndIdempotency() {
+        shippingPolicies.save(MERCHANT_A, new ShippingPolicy(new BigDecimal("8.00"), 80L, new BigDecimal("200.00"), null));
+        spendDiscounts.save(MERCHANT_A, new SpendDiscount(List.of(tier("50", "5")), null, null));
+        long skuA1 = listedSku(MERCHANT_A, "亚克力立牌", "39.90", 400L, 100);
+        long skuA2 = listedSku(MERCHANT_A, "挂件", "19.90", 200L, 100);
+        long skuB1 = listedSku(MERCHANT_B, "金属徽章", null, 500L, 100);
+        long addressId = addresses.save(ShippingAddress.create(BUYER,
+                new Consignee("赫星", "13900000000", "北京市", "北京市", "朝阳区", "建国路 1 号", "100020"),
+                false)).id();
+
+        OrderPersistencePort spyingOrders = spy(orders);
+        Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+        MerchantStorageStub merchants = new MerchantStorageStub(MERCHANT_A, SHOPKEEPER_A).withShop(MERCHANT_B, SHOPKEEPER_B);
+        CheckoutService batchedService = new CheckoutService(carts, spyingOrders, products, stock,
+                merchants.salePolicy(), shippingPolicies.service(merchants), spendDiscounts.service(merchants, clock),
+                discounts.service(products, merchants, clock), addresses, settings, clock);
+
+        List<CheckoutService.Item> items = List.of(
+                new CheckoutService.Item(skuA1, 2),
+                new CheckoutService.Item(skuB1, 1),
+                new CheckoutService.Item(skuA2, 1));
+
+        List<ShopOrder> created = batchedService.checkout(BUYER, items, null, addressId, "key-batch-save-all", null);
+
+        assertThat(created).hasSize(2);
+        verify(spyingOrders, times(1)).saveAllNew(org.mockito.ArgumentMatchers.argThat(batch ->
+                batch.size() == 2
+                        && batch.get(0).id() == ShopOrder.UNSAVED_ID
+                        && batch.get(1).id() == ShopOrder.UNSAVED_ID));
+
+        ShopOrder orderA = created.get(0);
+        assertThat(orderA.id()).isPositive();
+        assertThat(orderA.merchantId()).isEqualTo(MERCHANT_A);
+        assertThat(orderA.discountAmount()).isEqualByComparingTo("5.00");
+        assertThat(orderA.shippingAmount()).isEqualByComparingTo("8.00");
+        assertThat(orderA.shippingPoints()).isEqualTo(80L);
+        assertThat(orderA.totalAmount()).isEqualByComparingTo("102.70");
+        assertThat(orderA.totalPoints()).isEqualTo(1080L);
+        assertThat(orderA.lines()).hasSize(2);
+        assertThat(orderA.lines()).allSatisfy(line -> assertThat(line.id()).isPositive());
+        assertThat(orderA.lines()).extracting(line -> line.skuId()).containsExactly(skuA1, skuA2);
+        assertThat(orderA.shipment().consignee().name()).isEqualTo("赫星");
+        assertThat(orderA.shipment().consignee().postalCode()).isEqualTo("100020");
+
+        ShopOrder orderB = created.get(1);
+        assertThat(orderB.id()).isGreaterThan(orderA.id());
+        assertThat(orderB.merchantId()).isEqualTo(MERCHANT_B);
+        assertThat(orderB.totalPoints()).isEqualTo(500L);
+        assertThat(orderB.lines()).singleElement().satisfies(line -> {
+            assertThat(line.id()).isPositive();
+            assertThat(line.skuId()).isEqualTo(skuB1);
+        });
+        assertThat(orderB.shipment().consignee().name()).isEqualTo("赫星");
+
+        List<ShopOrder> replayed = batchedService.checkout(BUYER, items, null, addressId, "key-batch-save-all", null);
+        assertThat(replayed).extracting(ShopOrder::id).containsExactly(orderA.id(), orderB.id());
+        assertThat(replayed.get(0).lines()).extracting(line -> line.id())
+                .containsExactlyElementsOf(orderA.lines().stream().map(line -> line.id()).toList());
+        assertThat(replayed.get(1).lines()).extracting(line -> line.id())
+                .containsExactlyElementsOf(orderB.lines().stream().map(line -> line.id()).toList());
+    }
 }

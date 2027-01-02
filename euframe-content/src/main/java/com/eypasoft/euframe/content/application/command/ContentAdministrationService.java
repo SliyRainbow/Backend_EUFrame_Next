@@ -279,10 +279,6 @@ public class ContentAdministrationService implements ManageContentUseCase {
         String summary = ReviewInputRules.truncated(revision.summary(), 500);
         String note = ReviewInputRules.truncated(revision.internalNote(), ReviewInputRules.MAX_NOTE_LENGTH);
         if (note == null) throw new BusinessException("审核员修订必须填写内部说明");
-        if (revision.coverAssetId() != null
-                && !storedRevisionAssets.contains(revision.coverAssetId())
-                && !content.isUsableReviewImage(articleId, revision.coverAssetId(), reviewerId))
-            throw new BusinessException("封面必须是作者或当前审核员上传的可用图片");
 
         List<String> tags = normalizeTags(revision.tags());
         List<ContentArticleWriteModel.TaxonomyAssignment> taxonomy = revision.taxonomyTermIds() == null
@@ -295,10 +291,6 @@ public class ContentAdministrationService implements ManageContentUseCase {
             embeddedBodyImages = RichTextSanitizerPort.EmbeddedImages.NONE;
         }
         List<Long> bodyImages = embeddedBodyImages.siteAssetIds();
-        for (long assetId : bodyImages) {
-            if (!storedRevisionAssets.contains(assetId) && !content.isUsableReviewImage(articleId, assetId, reviewerId))
-                throw new BusinessException("正文图片必须是作者或当前审核员上传的可用图片");
-        }
 
         GameMetadataRevision gameMetadata = revision.gameMetadata();
         String gameDeveloper = gameMetadata == null ? null : ReviewInputRules.truncated(gameMetadata.developer(), 200);
@@ -307,6 +299,35 @@ public class ContentAdministrationService implements ManageContentUseCase {
         String albumTitle = musicMetadata == null ? null : ReviewInputRules.truncated(musicMetadata.albumTitle(), 200);
         String albumArtist = musicMetadata == null ? null : ReviewInputRules.truncated(musicMetadata.albumArtist(), 200);
         GalleryLayout galleryLayout = parseGalleryLayout(revision.galleryLayout(), target.type());
+
+        PreparedPendingLiterature preparedPendingLiterature = null;
+        Set<Long> removedChapterIds = Set.of();
+        List<ContentAdministrationPort.RevisedChapter> revisedChapters = List.of();
+        List<Long> chapterImageIds = List.of();
+        if (editingPendingRevision) {
+            if (storedRevision.content().content() instanceof CreateContentArticleCommand.LiteratureCommand literature) {
+                preparedPendingLiterature = preparePendingLiteratureChapters(
+                        articleId, target.type(), literature,
+                        revision.chapters(), revision.removedChapterIds(), revision.removedChapterPositions()
+                );
+                chapterImageIds = preparedPendingLiterature.chapterImageIds();
+            }
+        } else {
+            if (!revision.removedChapterPositions().isEmpty()) {
+                throw new BusinessException("线上或首发作品章节必须通过章节 ID 移除");
+            }
+            removedChapterIds = normalizeRemovedChapterIds(target.type(), revision.removedChapterIds());
+            revisedChapters = normalizeChapters(target.type(), revision.chapters(), removedChapterIds);
+            if (!revisedChapters.isEmpty()) {
+                List<Long> collected = new ArrayList<>();
+                for (ContentAdministrationPort.RevisedChapter chapter : revisedChapters) {
+                    collected.addAll(chapter.imageAssetIds());
+                }
+                chapterImageIds = collected;
+            }
+        }
+
+        validateReviewImages(articleId, reviewerId, revision.coverAssetId(), bodyImages, chapterImageIds, storedRevisionAssets);
 
         PreparedStructuredRevision structured = prepareStructuredRevision(
                 articleId, target.authorId(), reviewerId, revision, embeddedBodyImages,
@@ -320,9 +341,9 @@ public class ContentAdministrationService implements ManageContentUseCase {
 
         if (editingPendingRevision) {
             CreateContentArticleCommand updatedRevision = mergeIntoPendingRevision(
-                    articleId, reviewerId, target.type(), storedRevision.content(), storedRevisionAssets,
+                    target.type(), storedRevision.content(),
                     title, summary, bodyHtml, revision.coverAssetId(), revision.rating(), revision.visibility(),
-                    tags, taxonomy, downloads, structured,
+                    tags, taxonomy, downloads, structured, preparedPendingLiterature,
                     revision.chapters(), revision.removedChapterIds(), revision.removedChapterPositions(),
                     gameMetadata, gameDeveloper, gameEngine,
                     musicMetadata, albumTitle, albumArtist, galleryLayout
@@ -333,13 +354,6 @@ public class ContentAdministrationService implements ManageContentUseCase {
                     target.status(), "MODERATOR_REVISION", null, note, true);
             return nextVersion;
         }
-
-        if (!revision.removedChapterPositions().isEmpty()) {
-            throw new BusinessException("线上或首发作品章节必须通过章节 ID 移除");
-        }
-        Set<Long> removedChapterIds = normalizeRemovedChapterIds(target.type(), revision.removedChapterIds());
-        List<ContentAdministrationPort.RevisedChapter> revisedChapters = normalizeChapters(
-                articleId, reviewerId, target.type(), revision.chapters(), removedChapterIds);
 
         if (content.updateReviewRevision(articleId, title, summary, bodyHtml,
                 revision.coverAssetId(), revision.rating(), revision.expectedVersion()) != 1) {
@@ -705,12 +719,59 @@ public class ContentAdministrationService implements ManageContentUseCase {
         }
     }
 
-    private CreateContentArticleCommand mergeIntoPendingRevision(
+    private void validateReviewImages(
             long articleId,
             long reviewerId,
+            Long coverAssetId,
+            List<Long> bodyImages,
+            List<Long> chapterImages,
+            Set<Long> storedRevisionAssets
+    ) {
+        Set<Long> candidateImageIds = new LinkedHashSet<>();
+        if (coverAssetId != null && !storedRevisionAssets.contains(coverAssetId)) {
+            candidateImageIds.add(coverAssetId);
+        }
+        for (long assetId : bodyImages) {
+            if (!storedRevisionAssets.contains(assetId)) {
+                candidateImageIds.add(assetId);
+            }
+        }
+        for (long assetId : chapterImages) {
+            if (!storedRevisionAssets.contains(assetId)) {
+                candidateImageIds.add(assetId);
+            }
+        }
+        Set<Long> usableImages = candidateImageIds.isEmpty()
+                ? Set.of()
+                : content.findUsableReviewImageIds(articleId, candidateImageIds, reviewerId);
+        if (usableImages == null) {
+            usableImages = Set.of();
+        }
+        if (coverAssetId != null
+                && !storedRevisionAssets.contains(coverAssetId)
+                && !usableImages.contains(coverAssetId)) {
+            throw new BusinessException("封面必须是作者或当前审核员上传的可用图片");
+        }
+        for (long assetId : bodyImages) {
+            if (!storedRevisionAssets.contains(assetId) && !usableImages.contains(assetId)) {
+                throw new BusinessException("正文图片必须是作者或当前审核员上传的可用图片");
+            }
+        }
+        for (long assetId : chapterImages) {
+            if (!storedRevisionAssets.contains(assetId) && !usableImages.contains(assetId)) {
+                throw new BusinessException("章节插图必须是作者或当前审核员上传的可用图片");
+            }
+        }
+    }
+
+    private record PreparedPendingLiterature(
+            CreateContentArticleCommand.LiteratureCommand command,
+            List<Long> chapterImageIds
+    ) { }
+
+    private CreateContentArticleCommand mergeIntoPendingRevision(
             ArticleType type,
             CreateContentArticleCommand base,
-            Set<Long> storedRevisionAssets,
             String title,
             String summary,
             String sanitizedBodyHtml,
@@ -721,6 +782,7 @@ public class ContentAdministrationService implements ManageContentUseCase {
             List<ContentArticleWriteModel.TaxonomyAssignment> taxonomy,
             ContentDownloadSettings downloads,
             PreparedStructuredRevision structured,
+            PreparedPendingLiterature preparedPendingLiterature,
             List<ChapterRevision> chapterRevisions,
             List<Long> rawRemovedChapterIds,
             List<Integer> rawRemovedPositions,
@@ -757,10 +819,9 @@ public class ContentAdministrationService implements ManageContentUseCase {
                     structured.gameCommand() != null ? structured.gameCommand().releases() : game.releases(),
                     structured.gameMediaCommands() != null ? structured.gameMediaCommands() : game.media()
             );
-            case CreateContentArticleCommand.LiteratureCommand literature -> mergePendingLiteratureChapters(
-                    articleId, reviewerId, type, literature, storedRevisionAssets,
-                    chapterRevisions, rawRemovedChapterIds, rawRemovedPositions
-            );
+            case CreateContentArticleCommand.LiteratureCommand literature -> preparedPendingLiterature != null
+                    ? preparedPendingLiterature.command()
+                    : literature;
         };
         if (type != ArticleType.LITERATURE
                 && ((chapterRevisions != null && !chapterRevisions.isEmpty())
@@ -784,12 +845,10 @@ public class ContentAdministrationService implements ManageContentUseCase {
         );
     }
 
-    private CreateContentArticleCommand.LiteratureCommand mergePendingLiteratureChapters(
+    private PreparedPendingLiterature preparePendingLiteratureChapters(
             long articleId,
-            long reviewerId,
             ArticleType type,
             CreateContentArticleCommand.LiteratureCommand base,
-            Set<Long> storedRevisionAssets,
             List<ChapterRevision> revisionsList,
             List<Long> rawRemovedIds,
             List<Integer> rawRemovedPositions
@@ -845,6 +904,7 @@ public class ContentAdministrationService implements ManageContentUseCase {
 
         Map<Long, String> liveBodies = loadLiveChapterBodies(articleId, editsById.keySet());
         List<CreateContentArticleCommand.LiteratureChapterCommand> merged = new ArrayList<>(base.chapters().size());
+        List<Long> chapterImageIds = new ArrayList<>();
         for (int index = 0; index < base.chapters().size(); index++) {
             CreateContentArticleCommand.LiteratureChapterCommand current = base.chapters().get(index);
             if (removedPositions.contains(index) || (current.chapterId() != null && removedIds.contains(current.chapterId()))) {
@@ -868,11 +928,7 @@ public class ContentAdministrationService implements ManageContentUseCase {
             if (sanitized.plainText().isBlank() && sanitized.images().count() == 0) {
                 throw new BusinessException("章节「" + chapterTitle + "」正文不能为空");
             }
-            for (long assetId : sanitized.images().siteAssetIds()) {
-                if (!storedRevisionAssets.contains(assetId) && !content.isUsableReviewImage(articleId, assetId, reviewerId)) {
-                    throw new BusinessException("章节插图必须是作者或当前审核员上传的可用图片");
-                }
-            }
+            chapterImageIds.addAll(sanitized.images().siteAssetIds());
             String updatedBodyHtml = current.chapterId() != null
                     && current.bodyHtml() == null
                     && Objects.equals(sanitized.html(), liveBodies.get(current.chapterId()))
@@ -887,7 +943,7 @@ public class ContentAdministrationService implements ManageContentUseCase {
         if (merged.isEmpty()) {
             throw new BusinessException("小说作品至少需要保留一章正文");
         }
-        return new CreateContentArticleCommand.LiteratureCommand(merged);
+        return new PreparedPendingLiterature(new CreateContentArticleCommand.LiteratureCommand(merged), List.copyOf(chapterImageIds));
     }
 
     private Map<Long, String> loadLiveChapterBodies(long articleId, Set<Long> chapterIds) {
@@ -969,7 +1025,7 @@ public class ContentAdministrationService implements ManageContentUseCase {
     }
 
     private List<ContentAdministrationPort.RevisedChapter> normalizeChapters(
-            long articleId, long reviewerId, ArticleType articleType, List<ChapterRevision> values, Set<Long> removedIds) {
+            ArticleType articleType, List<ChapterRevision> values, Set<Long> removedIds) {
         if (values == null || values.isEmpty()) return List.of();
         if (articleType != ArticleType.LITERATURE) {
             throw new BusinessException("只有文学稿件支持按章修订内容");
@@ -998,11 +1054,6 @@ public class ContentAdministrationService implements ManageContentUseCase {
                     : sanitizer.sanitizeBody(chapter.bodyHtml());
             if (sanitized.plainText().isBlank() && sanitized.images().count() == 0) {
                 throw new BusinessException("章节「" + chapterTitle + "」正文不能为空");
-            }
-            for (long assetId : sanitized.images().siteAssetIds()) {
-                if (!content.isUsableReviewImage(articleId, assetId, reviewerId)) {
-                    throw new BusinessException("章节插图必须是作者或当前审核员上传的可用图片");
-                }
             }
             result.add(new ContentAdministrationPort.RevisedChapter(
                     chapter.chapterId(),

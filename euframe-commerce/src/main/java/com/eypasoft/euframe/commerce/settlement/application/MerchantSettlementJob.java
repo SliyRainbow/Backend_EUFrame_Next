@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.commerce.settlement.application;
 
+import com.eypasoft.euframe.commerce.merchant.domain.MerchantTier;
 import com.eypasoft.euframe.commerce.settlement.application.port.out.SettlementPersistencePort;
 import com.eypasoft.euframe.common.service.ScheduledTaskRunner;
 import org.slf4j.Logger;
@@ -8,6 +9,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 定时把到期的订单结算给店铺（规则见 {@link MerchantSettlementService}）。
@@ -41,9 +44,12 @@ public class MerchantSettlementJob {
     }
 
     void sweepBatch() {
-        for (long orderId : settlements.findSettleableOrderIds(service.receivedBefore(), BATCH_SIZE)) {
+        List<Long> orderIds = settlements.findSettleableOrderIds(service.receivedBefore(), BATCH_SIZE);
+        if (orderIds.isEmpty()) return;
+        Map<String, MerchantTier> tiersByCode = service.loadTiersByCode();
+        for (long orderId : orderIds) {
             try {
-                service.settle(orderId);
+                service.settle(orderId, tiersByCode);
             } catch (RuntimeException failure) {
                 // 一单失败不挡其它单：记日志，下一轮还会再扫到它
                 log.warn("merchant settlement failed orderId={}", orderId, failure);

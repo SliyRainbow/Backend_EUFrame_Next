@@ -10,7 +10,7 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.sql.DriverManager;
 import java.util.List;
@@ -36,7 +36,7 @@ class OpenApiDocumentationMigrationTest {
 
     @Test
     void seedsSingleWordDocumentationCatalogWithLegacyRouteAliasesAndEditableRichText() throws Exception {
-        try (var postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
+        try (var postgres = new PostgreSQLContainer(PostgresTestImage.NAME)) {
             postgres.start();
             migrate(postgres, "152");
             try (var connection = DriverManager.getConnection(
@@ -94,7 +94,7 @@ class OpenApiDocumentationMigrationTest {
         }
     }
 
-    private static void migrate(PostgreSQLContainer<?> database, String target) {
+    private static void migrate(PostgreSQLContainer database, String target) {
         Flyway.configure()
                 .dataSource(database.getJdbcUrl(), database.getUsername(), database.getPassword())
                 .locations("classpath:db/migration")

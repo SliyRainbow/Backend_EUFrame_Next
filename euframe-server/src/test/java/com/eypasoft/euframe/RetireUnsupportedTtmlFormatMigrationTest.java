@@ -3,7 +3,7 @@ package com.eypasoft.euframe;
 import com.eypasoft.euframe.testsupport.PostgresTestImage;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -18,7 +18,7 @@ class RetireUnsupportedTtmlFormatMigrationTest {
 
     @Test
     void stripsTtmlFromUploadPolicyAndTightensSubtitleAndLyricsFormatConstraints() throws Exception {
-        try (var postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
+        try (var postgres = new PostgreSQLContainer(PostgresTestImage.NAME)) {
             postgres.start();
             migrate(postgres, "146");
             try (var connection = DriverManager.getConnection(
@@ -107,7 +107,7 @@ class RetireUnsupportedTtmlFormatMigrationTest {
         }
     }
 
-    private static void migrate(PostgreSQLContainer<?> database, String target) {
+    private static void migrate(PostgreSQLContainer database, String target) {
         Flyway.configure()
                 .dataSource(database.getJdbcUrl(), database.getUsername(), database.getPassword())
                 .locations("classpath:db/migration")

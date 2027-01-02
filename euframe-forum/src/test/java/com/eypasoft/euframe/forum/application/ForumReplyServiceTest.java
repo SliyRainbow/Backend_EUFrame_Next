@@ -33,6 +33,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -211,7 +212,9 @@ class ForumReplyServiceTest {
 
         service.createReply(TOPIC_ID, REPLIER, new CreateReply("<p>沙发</p>", null, null));
 
-        ForumNotification sent = captureSingleNotification();
+        List<ForumNotification> batch = captureSingleBatch();
+        assertEquals(1, batch.size());
+        ForumNotification sent = batch.getFirst();
         assertEquals(TOPIC_AUTHOR, sent.recipientId());
         assertEquals(ForumNotificationPort.TYPE_REPLY, sent.type());
         assertEquals(REPLIER, sent.actorId());
@@ -241,9 +244,8 @@ class ForumReplyServiceTest {
 
         service.createReply(TOPIC_ID, REPLIER, new CreateReply("<p>回复</p>", 5L, mentioned));
 
-        ArgumentCaptor<ForumNotification> captor = ArgumentCaptor.forClass(ForumNotification.class);
-        verify(notifications, org.mockito.Mockito.times(2)).publish(captor.capture());
-        List<Long> recipients = captor.getAllValues().stream().map(ForumNotification::recipientId).toList();
+        List<ForumNotification> batch = captureSingleBatch();
+        List<Long> recipients = batch.stream().map(ForumNotification::recipientId).toList();
         assertEquals(List.of(floorOwner, mentioned), recipients);
     }
 
@@ -257,7 +259,53 @@ class ForumReplyServiceTest {
 
         service.createReply(TOPIC_ID, REPLIER, new CreateReply("<p>回复</p>", 5L, floorOwner));
 
-        verify(notifications, org.mockito.Mockito.times(1)).publish(any());
+        List<ForumNotification> batch = captureSingleBatch();
+        assertEquals(List.of(floorOwner), batch.stream().map(ForumNotification::recipientId).toList());
+    }
+
+    @Test
+    void batchesNestedReplyReplyToAndMentionsIntoSinglePublishAllWithPriorityDeduplication() {
+        stubTopic("PUBLISHED");
+        long floorOwner = 30L;
+        long replyTo = 31L;
+        long mentioned = 33L;
+        when(authors.findByIds(any())).thenReturn(Map.of(
+                floorOwner, new AuthorSummary(floorOwner, "层主", ""),
+                replyTo, new AuthorSummary(replyTo, "被回复者", ""),
+                REPLIER, new AuthorSummary(REPLIER, "回复者", ""),
+                mentioned, new AuthorSummary(mentioned, "被提及者", "")));
+        when(replies.findPublishedById(5L)).thenReturn(Optional.of(reply(5L, floorOwner, null)));
+        when(replies.insertChild(eq(TOPIC_ID), eq(5L), eq(REPLIER), eq(replyTo), any()))
+                .thenReturn(Optional.of(childReply(12L, REPLIER, 5L, replyTo)));
+
+        service.createReply(TOPIC_ID, REPLIER, new CreateReply(
+                "<p><span data-mention=\"30\">@层主</span> <span data-mention=\"31\">@被回复者</span> "
+                        + "<span data-mention=\"21\">@自己</span> <span data-mention=\"33\">@被提及者</span></p>",
+                5L, replyTo));
+
+        List<ForumNotification> batch = captureSingleBatch();
+        assertEquals(List.of(floorOwner, replyTo, mentioned),
+                batch.stream().map(ForumNotification::recipientId).toList());
+        assertEquals(List.of(
+                ForumNotificationPort.TYPE_REPLY_CHILD,
+                ForumNotificationPort.TYPE_REPLY_CHILD,
+                ForumNotificationPort.TYPE_MENTION),
+                batch.stream().map(ForumNotification::type).toList());
+        assertEquals(ForumNotificationPort.TYPE_MENTION + ":REPLY:12:" + mentioned, batch.get(2).dedupeKey());
+        assertEquals("标题", batch.getFirst().payload().get("topicTitle"));
+        assertTrue(batch.getFirst().payload().containsKey("excerpt"));
+    }
+
+    @Test
+    void skipsPublishAllWhenNestedSelfReplyHasNoExternalRecipients() {
+        stubTopic("PUBLISHED");
+        when(replies.findPublishedById(5L)).thenReturn(Optional.of(reply(5L, REPLIER, null)));
+        when(replies.insertChild(eq(TOPIC_ID), eq(5L), eq(REPLIER), eq(REPLIER), any()))
+                .thenReturn(Optional.of(childReply(12L, REPLIER, 5L, REPLIER)));
+
+        service.createReply(TOPIC_ID, REPLIER, new CreateReply("<p>自己补充楼中楼</p>", 5L, REPLIER));
+
+        verifyNoInteractions(notifications);
     }
 
     @Test
@@ -363,12 +411,11 @@ class ForumReplyServiceTest {
         service.createReply(TOPIC_ID, REPLIER,
                 new CreateReply("<p>问问 <span data-mention=\"33\">@某人</span></p>", null, null));
 
-        ArgumentCaptor<ForumNotification> captor = ArgumentCaptor.forClass(ForumNotification.class);
-        verify(notifications, org.mockito.Mockito.times(2)).publish(captor.capture());
-        // 第一条给楼主（回帖通知），第二条给被 @ 的人
+        List<ForumNotification> batch = captureSingleBatch();
         assertEquals(List.of(TOPIC_AUTHOR, mentioned),
-                captor.getAllValues().stream().map(ForumNotification::recipientId).toList());
-        assertEquals(ForumNotificationPort.TYPE_MENTION, captor.getAllValues().getLast().type());
+                batch.stream().map(ForumNotification::recipientId).toList());
+        assertEquals(List.of(ForumNotificationPort.TYPE_REPLY, ForumNotificationPort.TYPE_MENTION),
+                batch.stream().map(ForumNotification::type).toList());
     }
 
     @Test
@@ -382,7 +429,9 @@ class ForumReplyServiceTest {
         service.createReply(TOPIC_ID, REPLIER,
                 new CreateReply("<p><span data-mention=\"7\">@楼主</span> 你看</p>", null, null));
 
-        verify(notifications, org.mockito.Mockito.times(1)).publish(any());
+        List<ForumNotification> batch = captureSingleBatch();
+        assertEquals(List.of(TOPIC_AUTHOR), batch.stream().map(ForumNotification::recipientId).toList());
+        assertEquals(ForumNotificationPort.TYPE_REPLY, batch.getFirst().type());
     }
 
     // ---------- 封禁作者的楼层 ----------
@@ -497,6 +546,14 @@ class ForumReplyServiceTest {
     private ForumNotification captureSingleNotification() {
         ArgumentCaptor<ForumNotification> captor = ArgumentCaptor.forClass(ForumNotification.class);
         verify(notifications).publish(captor.capture());
+        return captor.getValue();
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<ForumNotification> captureSingleBatch() {
+        ArgumentCaptor<List<ForumNotification>> captor = ArgumentCaptor.forClass(List.class);
+        verify(notifications, times(1)).publishAll(captor.capture());
+        verify(notifications, never()).publish(any());
         return captor.getValue();
     }
 

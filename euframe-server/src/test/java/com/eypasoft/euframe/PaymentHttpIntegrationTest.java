@@ -24,8 +24,8 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.containers.RabbitMQContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.rabbitmq.RabbitMQContainer;
 
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -53,10 +53,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class PaymentHttpIntegrationTest {
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(PostgresTestImage.NAME);
+    private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(PostgresTestImage.NAME);
     private static final GenericContainer<?> REDIS = new GenericContainer<>(MiddlewareImages.REDIS).withExposedPorts(6379);
     private static final RabbitMQContainer RABBIT = new RabbitMQContainer(MiddlewareImages.RABBITMQ)
-            .withPluginsEnabled("rabbitmq_stomp").withExposedPorts(5672, 15672, 61613);
+            .withExposedPorts(5672, 15672, 61613);
     private static final String KEY = PaymentTestKeys.PLATFORM_PRIVATE;
     private static final ObjectMapper JSON = JsonMapper.builder().build();
     private static final Map<String, GatewayOrder> GATEWAY_ORDERS = new ConcurrentHashMap<>();
@@ -67,6 +67,8 @@ class PaymentHttpIntegrationTest {
         POSTGRES.start();
         REDIS.start();
         RABBIT.start();
+        var stomp = RABBIT.execInContainer("rabbitmq-plugins", "enable", "rabbitmq_stomp");
+        assertThat(stomp.getExitCode()).as("rabbitmq-plugins enable rabbitmq_stomp: %s", stomp.getStderr()).isZero();
         properties.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         properties.add("spring.datasource.username", POSTGRES::getUsername);
         properties.add("spring.datasource.password", POSTGRES::getPassword);

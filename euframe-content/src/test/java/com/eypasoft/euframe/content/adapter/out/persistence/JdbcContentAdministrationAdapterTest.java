@@ -15,6 +15,7 @@ import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -158,6 +159,42 @@ class JdbcContentAdministrationAdapterTest {
         assertThat(sql).contains("COUNT(*) FILTER (WHERE x.status = 'REJECTED') AS rejected_count");
         assertThat(sql.indexOf("FROM content.article x"))
                 .isEqualTo(sql.lastIndexOf("FROM content.article x"));
+    }
+
+    @Test
+    void findUsableReviewImageIdsShortCircuitsEmptyAndNullAssetIds() {
+        NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);
+        JdbcContentAdministrationAdapter adapter = new JdbcContentAdministrationAdapter(jdbc);
+
+        assertThat(adapter.findUsableReviewImageIds(11L, List.of(), 7L)).isEmpty();
+        assertThat(adapter.findUsableReviewImageIds(11L, null, 7L)).isEmpty();
+        verify(jdbc, never()).query(anyString(), anyMap(), any(RowMapper.class));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void findUsableReviewImageIdsRunsSingleBulkQueryWithDeduplicatedIds() {
+        NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);
+        when(jdbc.query(anyString(), anyMap(), any(RowMapper.class))).thenReturn(List.of(51L, 88L));
+        JdbcContentAdministrationAdapter adapter = new JdbcContentAdministrationAdapter(jdbc);
+
+        Set<Long> usable = adapter.findUsableReviewImageIds(11L, List.of(51L, 52L, 51L, 88L), 7L);
+
+        assertThat(usable).containsExactlyInAnyOrder(51L, 88L);
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Map<String, Object>> paramsCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(jdbc, times(1)).query(sqlCaptor.capture(), paramsCaptor.capture(), any(RowMapper.class));
+        assertThat(sqlCaptor.getValue())
+                .contains("FROM content.article a")
+                .contains("JOIN content.media_asset m")
+                .contains("m.id IN (:assetIds)")
+                .contains("m.owner_id IN (a.author_id, :reviewerId)")
+                .contains("a.id = :articleId AND a.deleted_at IS NULL")
+                .contains("m.status = 'READY' AND m.media_kind = 'IMAGE'");
+        assertThat(paramsCaptor.getValue().get("articleId")).isEqualTo(11L);
+        assertThat(paramsCaptor.getValue().get("reviewerId")).isEqualTo(7L);
+        assertThat((Iterable<Long>) paramsCaptor.getValue().get("assetIds"))
+                .containsExactly(51L, 52L, 88L);
     }
 
     private static ContentAdministrationView.Item sampleItem(long id) {

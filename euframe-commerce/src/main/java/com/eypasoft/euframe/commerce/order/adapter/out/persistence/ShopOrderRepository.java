@@ -9,9 +9,11 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -31,6 +33,73 @@ interface ShopOrderRepository extends JpaRepository<ShopOrderEntity, Long> {
                           AND (request_hash IS NULL OR request_hash = :hash))
             """, nativeQuery = true)
     boolean matchesCheckout(@Param("buyer") long buyer, @Param("key") String key, @Param("hash") String hash);
+
+    /**
+     * 批量插入新订单并按输入顺序返回数据库生成的主键列表（{@code UNNEST ... WITH ORDINALITY ORDER BY ord RETURNING id}）。
+     */
+    @Transactional
+    @Query(value = """
+            INSERT INTO commerce.shop_order (
+                order_no, buyer_user_id, merchant_id, status,
+                total_amount, total_points,
+                shipping_amount, shipping_points, discount_amount,
+                idempotency_key, payment_method, paid_at,
+                cancelled_at, cancel_reason, settled_at,
+                settlement_mode, created_at, updated_at, version
+            )
+            SELECT u.order_no, u.buyer_user_id, u.merchant_id, u.status,
+                   u.total_amount, u.total_points,
+                   u.shipping_amount, u.shipping_points, u.discount_amount,
+                   u.idempotency_key, u.payment_method, u.paid_at,
+                   u.cancelled_at, u.cancel_reason, u.settled_at,
+                   u.settlement_mode, u.created_at, :updatedAt, 0
+            FROM UNNEST(
+                CAST(:orderNos AS varchar[]),
+                CAST(:buyerUserIds AS bigint[]),
+                CAST(:merchantIds AS bigint[]),
+                CAST(:statuses AS varchar[]),
+                CAST(:totalAmounts AS numeric[]),
+                CAST(:totalPoints AS bigint[]),
+                CAST(:shippingAmounts AS numeric[]),
+                CAST(:shippingPoints AS bigint[]),
+                CAST(:discountAmounts AS numeric[]),
+                CAST(:idempotencyKeys AS varchar[]),
+                CAST(:paymentMethods AS varchar[]),
+                CAST(:paidAts AS timestamptz[]),
+                CAST(:cancelledAts AS timestamptz[]),
+                CAST(:cancelReasons AS varchar[]),
+                CAST(:settledAts AS timestamptz[]),
+                CAST(:settlementModes AS varchar[]),
+                CAST(:createdAts AS timestamptz[])
+            ) WITH ORDINALITY AS u(
+                order_no, buyer_user_id, merchant_id, status,
+                total_amount, total_points,
+                shipping_amount, shipping_points, discount_amount,
+                idempotency_key, payment_method, paid_at,
+                cancelled_at, cancel_reason, settled_at,
+                settlement_mode, created_at, ord
+            )
+            ORDER BY u.ord
+            RETURNING id
+            """, nativeQuery = true)
+    List<Long> insertBatch(@Param("orderNos") String[] orderNos,
+                           @Param("buyerUserIds") Long[] buyerUserIds,
+                           @Param("merchantIds") Long[] merchantIds,
+                           @Param("statuses") String[] statuses,
+                           @Param("totalAmounts") BigDecimal[] totalAmounts,
+                           @Param("totalPoints") Long[] totalPoints,
+                           @Param("shippingAmounts") BigDecimal[] shippingAmounts,
+                           @Param("shippingPoints") Long[] shippingPoints,
+                           @Param("discountAmounts") BigDecimal[] discountAmounts,
+                           @Param("idempotencyKeys") String[] idempotencyKeys,
+                           @Param("paymentMethods") String[] paymentMethods,
+                           @Param("paidAts") OffsetDateTime[] paidAts,
+                           @Param("cancelledAts") OffsetDateTime[] cancelledAts,
+                           @Param("cancelReasons") String[] cancelReasons,
+                           @Param("settledAts") OffsetDateTime[] settledAts,
+                           @Param("settlementModes") String[] settlementModes,
+                           @Param("createdAts") OffsetDateTime[] createdAts,
+                           @Param("updatedAt") Instant updatedAt);
 
 
     /**

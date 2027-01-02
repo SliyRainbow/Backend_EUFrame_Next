@@ -6,6 +6,8 @@ import com.eypasoft.euframe.user.identity.application.port.out.UserBlockPersiste
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -34,6 +36,28 @@ public class UserBlockDirectoryService implements UserBlockDirectory {
             return false;
         }
         return !isStaff(actorId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Set<Long> blockerIdsOf(Collection<Long> candidateBlockerIds, long actorId) {
+        if (candidateBlockerIds == null || candidateBlockerIds.isEmpty() || actorId <= 0) {
+            return Set.of();
+        }
+        Set<Long> candidates = new LinkedHashSet<>();
+        for (Long blockerId : candidateBlockerIds) {
+            if (blockerId != null && blockerId > 0 && blockerId != actorId) {
+                candidates.add(blockerId);
+            }
+        }
+        if (candidates.isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> blockers = blocks.findBlockerIdsForBlocked(candidates, actorId);
+        if (blockers.isEmpty() || isStaff(actorId)) {
+            return Set.of();
+        }
+        return Set.copyOf(blockers);
     }
 
     @Override

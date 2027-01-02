@@ -837,6 +837,78 @@ class OrderPersistenceIntegrationTest {
                 .containsEntry(OrderStatus.PENDING_PAYMENT, 1L);
     }
 
+    @Test
+    void saveAllNewPersistsMultiMerchantMultiLineBatchInThreeStatementsWithFullParity() {
+        long secondMerchantId = insertMerchant(SECOND_OWNER_ID);
+        long productId = insertProduct("亚克力立牌");
+        long skuId = insertSku(productId, "标准款", "39.90");
+
+        ShopOrder first = ShopOrder.create(
+                "202610250001", BUYER_ID, merchantId,
+                List.of(
+                        OrderLine.of(productId, skuId, "亚克力立牌", "标准款", "https://cdn.example.com/stand.png",
+                                new BigDecimal("39.90"), 400L, 2),
+                        line(null, null, "纪念挂件", "迷你款", "19.90", 200L, 1)),
+                "key-unnest-batch", FIXED_NOW,
+                OrderShipment.of(OrderTestFixtures.consignee()),
+                new OrderCharges(new BigDecimal("8.00"), 80L, new BigDecimal("5.00")));
+        ShopOrder second = ShopOrder.create(
+                "202610250002", BUYER_ID, secondMerchantId,
+                List.of(line(null, null, "金属徽章", "限定款", null, 500L, 3)),
+                "key-unnest-batch", FIXED_NOW.plusSeconds(1),
+                OrderShipment.of(OrderTestFixtures.consignee()),
+                OrderCharges.NONE);
+
+        executedSql.clear();
+        List<ShopOrder> saved = new TransactionTemplate(transactions)
+                .execute(status -> orders.saveAllNew(List.of(first, second)));
+        List<String> statements = List.copyOf(executedSql);
+
+        assertThat(statements).hasSize(3);
+        assertThat(statements.get(0).toLowerCase(Locale.ROOT)).contains("insert into commerce.shop_order");
+        assertThat(statements.get(1).toLowerCase(Locale.ROOT)).contains("insert into commerce.order_line");
+        assertThat(statements.get(2).toLowerCase(Locale.ROOT)).contains("insert into commerce.order_shipment");
+
+        assertThat(saved).hasSize(2);
+        ShopOrder savedFirst = saved.get(0);
+        ShopOrder savedSecond = saved.get(1);
+        assertThat(savedFirst.id()).isPositive();
+        assertThat(savedSecond.id()).isGreaterThan(savedFirst.id());
+        assertThat(savedFirst.lines()).hasSize(2).allSatisfy(l -> assertThat(l.id()).isPositive());
+        assertThat(savedSecond.lines()).singleElement().satisfies(l -> assertThat(l.id()).isPositive());
+
+        List<ShopOrder> replayed = orders.findByBuyerAndIdempotencyKey(BUYER_ID, "key-unnest-batch");
+        assertThat(replayed).extracting(ShopOrder::id).containsExactly(savedFirst.id(), savedSecond.id());
+        assertThat(replayed.get(0).orderNo()).isEqualTo("202610250001");
+        assertThat(replayed.get(0).totalAmount()).isEqualByComparingTo("102.70");
+        assertThat(replayed.get(0).totalPoints()).isEqualTo(1080L);
+        assertThat(replayed.get(0).shippingAmount()).isEqualByComparingTo("8.00");
+        assertThat(replayed.get(0).shippingPoints()).isEqualTo(80L);
+        assertThat(replayed.get(0).discountAmount()).isEqualByComparingTo("5.00");
+        assertThat(replayed.get(0).createdAt()).isEqualTo(FIXED_NOW);
+        assertThat(replayed.get(0).lines()).extracting(OrderLine::id)
+                .containsExactlyElementsOf(savedFirst.lines().stream().map(OrderLine::id).toList());
+        assertThat(replayed.get(0).lines().get(0).imageUrl()).isEqualTo("https://cdn.example.com/stand.png");
+        assertThat(replayed.get(0).lines().get(1).imageUrl()).isNull();
+        assertThat(replayed.get(0).shipment().consignee()).isEqualTo(OrderTestFixtures.consignee());
+
+        assertThat(replayed.get(1).orderNo()).isEqualTo("202610250002");
+        assertThat(replayed.get(1).totalAmount()).isEqualByComparingTo("0");
+        assertThat(replayed.get(1).totalPoints()).isEqualTo(1500L);
+        assertThat(replayed.get(1).createdAt()).isEqualTo(FIXED_NOW.plusSeconds(1));
+        assertThat(replayed.get(1).lines()).extracting(OrderLine::id)
+                .containsExactlyElementsOf(savedSecond.lines().stream().map(OrderLine::id).toList());
+        assertThat(replayed.get(1).shipment().consignee()).isEqualTo(OrderTestFixtures.consignee());
+
+        // Subsequent single-order updates via save() must work seamlessly on batch-inserted rows
+        ShopOrder toPay = replayed.get(0);
+        toPay.markPaid(PaymentMethod.CASH, FIXED_NOW.plusSeconds(60));
+        orders.save(toPay);
+        ShopOrder paid = orders.findById(savedFirst.id()).orElseThrow();
+        assertThat(paid.status()).isEqualTo(OrderStatus.PAID);
+        assertThat(paid.paymentMethod()).isEqualTo(PaymentMethod.CASH);
+    }
+
     private List<String> queryIndexNames(String schema) {
         var names = new java.util.ArrayList<String>();
         try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();

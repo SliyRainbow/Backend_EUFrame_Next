@@ -5,17 +5,24 @@ import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.user.identity.application.port.in.ManageUserBlockUseCase.BlockedUserView;
 import com.eypasoft.euframe.user.identity.application.port.out.UserBlockPersistencePort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 @Repository
 public class JdbcUserBlockAdapter implements UserBlockPersistencePort {
 
     private final JdbcTemplate jdbc;
+    private final NamedParameterJdbcTemplate namedJdbc;
 
     public JdbcUserBlockAdapter(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+        this.namedJdbc = new NamedParameterJdbcTemplate(jdbc);
     }
 
     @Override
@@ -42,6 +49,29 @@ public class JdbcUserBlockAdapter implements UserBlockPersistencePort {
                 "SELECT EXISTS (SELECT 1 FROM identity.user_block WHERE blocker_id = ? AND blocked_id = ?)",
                 Boolean.class, blockerId, targetUserId);
         return Boolean.TRUE.equals(found);
+    }
+
+    @Override
+    public Set<Long> findBlockerIdsForBlocked(Collection<Long> candidateBlockerIds, long blockedUserId) {
+        if (candidateBlockerIds == null || candidateBlockerIds.isEmpty() || blockedUserId <= 0) {
+            return Set.of();
+        }
+        Set<Long> validBlockerIds = new LinkedHashSet<>();
+        for (Long blockerId : candidateBlockerIds) {
+            if (blockerId != null && blockerId > 0 && blockerId != blockedUserId) {
+                validBlockerIds.add(blockerId);
+            }
+        }
+        if (validBlockerIds.isEmpty()) {
+            return Set.of();
+        }
+        List<Long> blockers = namedJdbc.queryForList("""
+                SELECT blocker_id
+                FROM identity.user_block
+                WHERE blocker_id IN (:blockerIds)
+                  AND blocked_id = :blockedId
+                """, Map.of("blockerIds", validBlockerIds, "blockedId", blockedUserId), Long.class);
+        return Set.copyOf(blockers);
     }
 
     @Override

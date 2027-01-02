@@ -4,7 +4,7 @@ import com.eypasoft.euframe.testsupport.PostgresTestImage;
 
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 import java.sql.Connection;
@@ -42,8 +42,8 @@ class IntegrationSchemaMatchesMigrationsTest {
 
     @Test
     void theCommittedSnapshotIsStructurallyIdenticalToAFreshMigration() throws Exception {
-        try (PostgreSQLContainer<?> migrated = container();
-             PostgreSQLContainer<?> fromSnapshot = container().withInitScript("euframe-integration-schema.sql")) {
+        try (PostgreSQLContainer migrated = container();
+             PostgreSQLContainer fromSnapshot = container().withInitScript("euframe-integration-schema.sql")) {
 
             migrated.start();
             Flyway.configure()
@@ -86,8 +86,8 @@ class IntegrationSchemaMatchesMigrationsTest {
         }
     }
 
-    private static PostgreSQLContainer<?> container() {
-        return new PostgreSQLContainer<>(IMAGE)
+    private static PostgreSQLContainer container() {
+        return new PostgreSQLContainer(IMAGE)
                 .withDatabaseName("euframe_compare")
                 .withUsername("euframe_compare")
                 .withPassword("euframe_compare");
@@ -99,7 +99,7 @@ class IntegrationSchemaMatchesMigrationsTest {
      * <p>用清单而不是文本 diff：{@code pg_dump} 的渲染方式（约束写在表内还是表外、列顺序、空行）
      * 与结构是否等价无关，文本比对会被这些噪声淹没。</p>
      */
-    private static List<String> inventory(PostgreSQLContainer<?> postgres) throws Exception {
+    private static List<String> inventory(PostgreSQLContainer postgres) throws Exception {
         List<String> entries = new ArrayList<>();
         try (Connection connection = DriverManager.getConnection(
                 postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());

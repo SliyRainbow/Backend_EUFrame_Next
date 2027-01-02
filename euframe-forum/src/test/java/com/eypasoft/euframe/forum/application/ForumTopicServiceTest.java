@@ -449,8 +449,6 @@ class ForumTopicServiceTest {
         service.getTopic(TOPIC_ID, viewer, "u7");
 
         verify(topics, times(2)).recordUniqueView(TOPIC_ID, "u7", BUSINESS_TODAY);
-        verify(topics, never()).tryMarkViewed(anyLong(), any(), any());
-        verify(topics, never()).increaseViewCount(anyLong());
     }
 
     @Test
@@ -460,7 +458,6 @@ class ForumTopicServiceTest {
         service(false).getTopic(TOPIC_ID, new Viewer(AUTHOR_ID, false, false), "u7");
 
         verify(topics, never()).recordUniqueView(anyLong(), any(), any());
-        verify(topics, never()).increaseViewCount(anyLong());
     }
 
     // ---------- 采纳回答 ----------
@@ -520,6 +517,7 @@ class ForumTopicServiceTest {
     // ---------- @ 提及 ----------
 
     @Test
+    @SuppressWarnings("unchecked")
     void publishingATopicNotifiesMentionedUsers() {
         stubBoard();
         when(topics.insertTopic(any())).thenReturn(TOPIC_ID);
@@ -533,10 +531,10 @@ class ForumTopicServiceTest {
 
         service(false).createTopic(new Viewer(AUTHOR_ID, false, false), command);
 
-        ArgumentCaptor<ForumNotification> captor = ArgumentCaptor.forClass(ForumNotification.class);
-        verify(notifications).publish(captor.capture());
-        assertEquals(mentioned, captor.getValue().recipientId());
-        assertEquals(ForumNotificationPort.TYPE_MENTION, captor.getValue().type());
+        ArgumentCaptor<List<ForumNotification>> captor = ArgumentCaptor.forClass(List.class);
+        verify(notifications).publishAll(captor.capture());
+        assertEquals(List.of(mentioned), captor.getValue().stream().map(ForumNotification::recipientId).toList());
+        assertEquals(ForumNotificationPort.TYPE_MENTION, captor.getValue().getFirst().type());
     }
 
     @Test

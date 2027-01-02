@@ -22,6 +22,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -325,17 +326,30 @@ public class JdbcContentAdministrationAdapter implements ContentAdministrationPo
     }
 
     @Override
-    public boolean isUsableReviewImage(long articleId, long assetId, long reviewerId) {
-        Boolean usable = jdbc.queryForObject("""
-                SELECT EXISTS (
-                    SELECT 1
-                    FROM content.article a
-                    JOIN content.media_asset m ON m.id=:assetId AND m.owner_id IN (a.author_id,:reviewerId)
-                    WHERE a.id=:articleId AND a.deleted_at IS NULL
-                      AND m.status='READY' AND m.media_kind='IMAGE'
-                )
-                """, Map.of("articleId", articleId, "assetId", assetId, "reviewerId", reviewerId), Boolean.class);
-        return Boolean.TRUE.equals(usable);
+    public Set<Long> findUsableReviewImageIds(long articleId, Collection<Long> assetIds, long reviewerId) {
+        if (assetIds == null || assetIds.isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> uniqueIds = new LinkedHashSet<>();
+        for (Long assetId : assetIds) {
+            if (assetId != null) {
+                uniqueIds.add(assetId);
+            }
+        }
+        if (uniqueIds.isEmpty()) {
+            return Set.of();
+        }
+        List<Long> ids = jdbc.query("""
+                SELECT m.id
+                FROM content.article a
+                JOIN content.media_asset m
+                  ON m.id IN (:assetIds) AND m.owner_id IN (a.author_id, :reviewerId)
+                WHERE a.id = :articleId AND a.deleted_at IS NULL
+                  AND m.status = 'READY' AND m.media_kind = 'IMAGE'
+                """,
+                Map.of("articleId", articleId, "assetIds", uniqueIds, "reviewerId", reviewerId),
+                (rs, rowNum) -> rs.getLong("id"));
+        return Set.copyOf(ids);
     }
 
     @Override

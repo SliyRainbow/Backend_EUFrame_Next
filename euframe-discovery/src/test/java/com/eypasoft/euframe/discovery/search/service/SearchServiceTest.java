@@ -570,6 +570,66 @@ class SearchServiceTest {
     }
 
     @Test
+    void extendedSearchWithoutTagsDispatchesNonContentTypesAndRespectsCommunityGuards() {
+        var content = mock(SearchContentUseCase.class);
+        var forum = mock(SearchForumUseCase.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        var settings = mock(RuntimeSettingsProvider.class);
+        var service = new SearchService(content, forum, accounts, settings);
+
+        when(settings.featureModules()).thenReturn(new RuntimeSettingsProvider.FeatureModules(
+                true, true, true, true, true, true, true, true));
+        when(settings.communityPolicy()).thenReturn(RuntimeSettingsProvider.CommunityPolicy.DEFAULTS);
+
+        var account = new IdentityAccountView(5L, "alice", "Alice", "/a.png", "bio", "USER", 1, 0L, 3);
+        when(accounts.searchPublic("ali", 0, 20))
+                .thenReturn(new PageResult<>(List.of(account), 1, 1, 0, 20, true, true, false, 1));
+        var users = service.searchByType("ali", "USER", 1, 20, ContentRating.GENERAL,
+                ForumSearchViewer.anonymous(), null, null, null, "NEWEST", null);
+        assertThat(users.content()).singleElement()
+                .isInstanceOfSatisfying(SearchResponse.SearchUserView.class,
+                        user -> assertThat(user.getUsername()).isEqualTo("alice"));
+
+        when(forum.search("pony", 1, 20, ForumSearchViewer.anonymous())).thenReturn(PageResult.empty(0, 20));
+        assertThat(service.searchByType("pony", "FORUM", 1, 20, ContentRating.GENERAL,
+                ForumSearchViewer.anonymous(), null, null, null, "NEWEST", null).content()).isEmpty();
+        verify(forum).search("pony", 1, 20, ForumSearchViewer.anonymous());
+
+        when(settings.communityPolicy()).thenReturn(
+                new RuntimeSettingsProvider.CommunityPolicy(true, false, false, 0, 0));
+        assertThatThrownBy(() -> service.searchByType("pony", "TOPIC", 1, 20, ContentRating.GENERAL,
+                ForumSearchViewer.anonymous(), null, null, null, "NEWEST", null))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> assertThat(ex.getStatus()).isEqualTo(401));
+
+        when(settings.featureModules()).thenReturn(new RuntimeSettingsProvider.FeatureModules(
+                true, true, true, true, true, false, true, true));
+        assertThatThrownBy(() -> service.searchByType("pony", "TOPIC", 1, 20, ContentRating.GENERAL,
+                ForumSearchViewer.anonymous(), null, null, null, "NEWEST", null))
+                .isInstanceOfSatisfying(BusinessException.class, ex ->
+                        assertThat(ex.getReason()).isEqualTo(com.eypasoft.euframe.common.exception.FailureReason.MODULE_DISABLED));
+        verifyNoInteractions(content);
+    }
+
+    @Test
+    void returnsEmptyPageForAllContentTypeWhenAllContentModulesAreDisabled() {
+        var content = mock(SearchContentUseCase.class);
+        var forum = mock(SearchForumUseCase.class);
+        var accounts = mock(IdentityAccountDirectory.class);
+        var settings = mock(RuntimeSettingsProvider.class);
+        when(settings.featureModules()).thenReturn(new RuntimeSettingsProvider.FeatureModules(
+                false, false, false, false, false, true, true, true));
+        var service = new SearchService(content, forum, accounts, settings);
+
+        assertThat(service.searchByType("pony", "ALL", 1, 20, ContentRating.GENERAL,
+                ForumSearchViewer.anonymous(), "tag1").content()).isEmpty();
+        assertThat(service.searchByType("pony", "ALL", 1, 20, ContentRating.GENERAL,
+                ForumSearchViewer.anonymous()).content()).isEmpty();
+        assertThat(service.searchByType("pony", "ALL", 1, 20, ContentRating.GENERAL,
+                ForumSearchViewer.anonymous(), null, List.of("tag1"), null, "POPULAR", "WEEK").content()).isEmpty();
+        verifyNoInteractions(content, forum, accounts);
+    }
+
+    @Test
     void trendingTermsEnforcesLimitBoundsRatingFallbackAndModuleSwitches() {
         var content = mock(SearchContentUseCase.class);
         var forum = mock(SearchForumUseCase.class);

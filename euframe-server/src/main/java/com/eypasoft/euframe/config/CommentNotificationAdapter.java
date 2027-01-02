@@ -2,7 +2,11 @@ package com.eypasoft.euframe.config;
 
 import com.eypasoft.euframe.engagement.interaction.application.port.out.CommentNotificationPort;
 import com.eypasoft.euframe.message.notification.application.NotificationService;
+import com.eypasoft.euframe.message.notification.application.port.out.NotificationPersistencePort.NewNotification;
 import org.springframework.stereotype.Component;
+
+import java.util.List;
+import java.util.Objects;
 
 /**
  * 文章评论 → 站内通知桥接；interaction 模块自身不依赖 message 模块。
@@ -27,14 +31,40 @@ public class CommentNotificationAdapter implements CommentNotificationPort {
         sideEffects.run("comment-notification", () -> record(notification));
     }
 
+    @Override
+    public void publishAll(List<CommentNotification> batch) {
+        if (batch == null || batch.isEmpty()) {
+            return;
+        }
+        List<NewNotification> records = batch.stream()
+                .filter(Objects::nonNull)
+                .map(CommentNotificationAdapter::toNewNotification)
+                .toList();
+        if (records.isEmpty()) {
+            return;
+        }
+        sideEffects.run("comment-notification-batch", () -> notifications.recordBatch(records));
+    }
+
     private void record(CommentNotification notification) {
         notifications.record(
-                    notification.recipientId(),
-                    notification.type(),
-                    notification.actorId(),
-                    "ARTICLE",
-                    String.valueOf(notification.articleId()),
-                    notification.payload(),
-                    notification.dedupeKey());
+                notification.recipientId(),
+                notification.type(),
+                notification.actorId(),
+                "ARTICLE",
+                String.valueOf(notification.articleId()),
+                notification.payload(),
+                notification.dedupeKey());
+    }
+
+    private static NewNotification toNewNotification(CommentNotification notification) {
+        return new NewNotification(
+                notification.recipientId(),
+                notification.type(),
+                notification.actorId(),
+                "ARTICLE",
+                String.valueOf(notification.articleId()),
+                notification.payload(),
+                notification.dedupeKey());
     }
 }

@@ -150,48 +150,23 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
         if (effective.minPointsExceedsLongMax()) return PageResult.of(List.of(), window, 0);
         List<Long> categoryFilter = categoryIds == null || categoryIds.isEmpty() ? null : categoryIds;
         String pattern = SqlLikePatterns.containsLower(keyword);
-        if (sort == StorefrontSort.LATEST) {
-            return findListedCardsLatest(merchantId, categoryFilter, pattern, effective, window);
-        }
-        return findListedCardsByMetric(merchantId, categoryFilter, pattern, sort, effective, window);
+        return queryListedCards(merchantId, categoryFilter, pattern, sort, effective, window);
     }
 
-    /** 按最新上架倒序分页查询轻量商品卡片，通过动态谓词与早停分页命中部分索引并批量装配在售规格。 */
-    private PageResult<ProductCard> findListedCardsLatest(Long merchantId, List<Long> categoryIds, String pattern,
-                                                          StorefrontFilter filter, PageWindow window) {
+    /** 按最新上架或价格/销量/评分指标分页查询轻量商品卡片，通过动态谓词、早停分页与按需计数跳过详情/图册/参数列并批量装配在售规格。 */
+    private PageResult<ProductCard> queryListedCards(Long merchantId, List<Long> categoryIds, String pattern,
+                                                     StorefrontSort sort, StorefrontFilter filter, PageWindow window) {
         Map<String, Object> params = new HashMap<>();
         String whereClause = buildStorefrontWhere(merchantId, categoryIds, pattern, filter, params);
         long offset = (long) window.number() * window.size();
         params.put("limit", window.size());
         params.put("offset", offset);
+        String fromTail = sort == StorefrontSort.LATEST
+                ? whereClause + " ORDER BY p.listed_at DESC, p.id DESC"
+                : " " + metricJoinAndOrder(sort, filter, whereClause);
         String sql = "SELECT p.id, p.merchant_id, p.category_id, p.title, p.subtitle, p.cover_url, p.listed_at"
                 + " FROM commerce.product p"
-                + whereClause
-                + " ORDER BY p.listed_at DESC, p.id DESC"
-                + " LIMIT :limit OFFSET :offset";
-        List<ProductRepository.ProductCardRow> rows = purchaseJdbc.query(sql, params,
-                (rs, rowNum) -> mapProductCardRow(rs));
-        long total = offset == 0 && rows.size() < window.size()
-                ? rows.size()
-                : countListed(whereClause, params);
-        if (rows.isEmpty()) {
-            return PageResult.of(List.of(), window, total);
-        }
-        return PageResult.of(toCardBatch(rows), window, total);
-    }
-
-    /** 按价格、销量或评分指标分页查询轻量商品卡片，通过早停分页与按需计数跳过详情/图册/参数列并批量装配在售规格。 */
-    private PageResult<ProductCard> findListedCardsByMetric(Long merchantId, List<Long> categoryIds, String pattern,
-                                                            StorefrontSort sort, StorefrontFilter filter,
-                                                            PageWindow window) {
-        Map<String, Object> params = new HashMap<>();
-        String whereClause = buildStorefrontWhere(merchantId, categoryIds, pattern, filter, params);
-        long offset = (long) window.number() * window.size();
-        params.put("limit", window.size());
-        params.put("offset", offset);
-        String sql = "SELECT p.id, p.merchant_id, p.category_id, p.title, p.subtitle, p.cover_url, p.listed_at"
-                + " FROM commerce.product p "
-                + metricJoinAndOrder(sort, filter, whereClause)
+                + fromTail
                 + " LIMIT :limit OFFSET :offset";
         List<ProductRepository.ProductCardRow> rows = purchaseJdbc.query(sql, params,
                 (rs, rowNum) -> mapProductCardRow(rs));

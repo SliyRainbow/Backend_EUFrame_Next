@@ -4,22 +4,29 @@ import com.eypasoft.euframe.commerce.domain.OrderStatus;
 import com.eypasoft.euframe.commerce.domain.PaymentMethod;
 import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort.OrderHeader;
 import com.eypasoft.euframe.commerce.order.application.port.out.OrderPersistencePort.PendingOrderCandidate;
+import com.eypasoft.euframe.commerce.order.domain.Consignee;
+import com.eypasoft.euframe.commerce.order.domain.OrderCharges;
+import com.eypasoft.euframe.commerce.order.domain.OrderLine;
+import com.eypasoft.euframe.commerce.order.domain.OrderShipment;
 import com.eypasoft.euframe.commerce.order.domain.ShopOrder;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.data.domain.Limit;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -218,6 +225,97 @@ class JpaOrderStorageAdapterTest {
         verify(orders).findShippedOverdueIdsWithoutOpenAfterSale(cutoff, 10);
         verify(orders, never()).findShippedOverdueWithoutOpenAfterSale(any(), any(int.class));
         verifyNoInteractions(lines, shipments);
+    }
+
+    @Test
+    void saveAllNewShortCircuitsEmptyAndNullInputs() {
+        assertThat(adapter.saveAllNew(null)).isEmpty();
+        assertThat(adapter.saveAllNew(List.of())).isEmpty();
+        verifyNoInteractions(orders, lines, events, shipments);
+    }
+
+    @Test
+    void saveAllNewRejectsAlreadyPersistedOrders() {
+        ShopOrder persisted = ShopOrder.rehydrate(
+                77L, "ORD-077", BUYER_ID, MERCHANT_ID, "key-77",
+                List.of(new OrderLine(1L, 10L, 20L, "Stand", "Default", null, new BigDecimal("39.90"), null, 1)),
+                OrderStatus.PENDING_PAYMENT, null, null, null, null, FIXED_NOW,
+                OrderShipment.of(new Consignee("Alice", "13800000000", "Beijing", "Beijing", "Chaoyang", "Rd 1", null)),
+                null, OrderCharges.NONE, true);
+
+        assertThatThrownBy(() -> adapter.saveAllNew(List.of(persisted)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("unsaved");
+        verifyNoInteractions(orders, lines, events, shipments);
+    }
+
+    @Test
+    void saveAllNewBatchesOrdersLinesAndShipmentsInThreeCallsPreservingIdsAndOrdering() {
+        Consignee consignee = new Consignee("Alice", "13800000000", "Beijing", "Beijing", "Chaoyang", "Rd 1", "100020");
+        ShopOrder first = ShopOrder.create(
+                "ORD-501", BUYER_ID, MERCHANT_ID,
+                List.of(
+                        OrderLine.of(10L, 101L, "Acrylic Stand", "Standard", "https://cdn.example/a.png",
+                                new BigDecimal("39.90"), 400L, 2),
+                        OrderLine.of(11L, 102L, "Keychain", "Mini", null,
+                                new BigDecimal("19.90"), 200L, 1)),
+                "idem-batch-1", FIXED_NOW, OrderShipment.of(consignee),
+                new OrderCharges(new BigDecimal("8.00"), 80L, new BigDecimal("5.00")));
+        ShopOrder second = ShopOrder.create(
+                "ORD-502", BUYER_ID, MERCHANT_ID + 1,
+                List.of(OrderLine.of(20L, 201L, "Badge", "Gold", null, null, 500L, 3)),
+                "idem-batch-1", FIXED_NOW, OrderShipment.of(consignee), OrderCharges.NONE);
+
+        when(orders.insertBatch(any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(List.of(501L, 502L));
+        when(lines.insertBatch(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(List.of(9001L, 9002L, 9003L));
+        when(shipments.insertBatch(any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any()))
+                .thenReturn(2);
+
+        List<ShopOrder> saved = adapter.saveAllNew(List.of(first, second));
+
+        assertThat(saved).extracting(ShopOrder::id).containsExactly(501L, 502L);
+        assertThat(saved.get(0).orderNo()).isEqualTo("ORD-501");
+        assertThat(saved.get(0).totalAmount()).isEqualByComparingTo("102.70");
+        assertThat(saved.get(0).totalPoints()).isEqualTo(1080L);
+        assertThat(saved.get(0).lines()).extracting(OrderLine::id).containsExactly(9001L, 9002L);
+        assertThat(saved.get(0).lines()).extracting(OrderLine::productTitle)
+                .containsExactly("Acrylic Stand", "Keychain");
+        assertThat(saved.get(0).shipment().consignee()).isEqualTo(consignee);
+
+        assertThat(saved.get(1).orderNo()).isEqualTo("ORD-502");
+        assertThat(saved.get(1).totalAmount()).isEqualByComparingTo("0");
+        assertThat(saved.get(1).totalPoints()).isEqualTo(1500L);
+        assertThat(saved.get(1).lines()).extracting(OrderLine::id).containsExactly(9003L);
+        assertThat(saved.get(1).shipment().consignee()).isEqualTo(consignee);
+
+        ArgumentCaptor<String[]> orderNosCaptor = ArgumentCaptor.forClass(String[].class);
+        ArgumentCaptor<OffsetDateTime[]> createdAtsCaptor = ArgumentCaptor.forClass(OffsetDateTime[].class);
+        verify(orders).insertBatch(
+                orderNosCaptor.capture(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), createdAtsCaptor.capture(),
+                org.mockito.ArgumentMatchers.eq(FIXED_NOW));
+        assertThat(orderNosCaptor.getValue()).containsExactly("ORD-501", "ORD-502");
+        assertThat(createdAtsCaptor.getValue()).containsExactly(
+                FIXED_NOW.atOffset(ZoneOffset.UTC), FIXED_NOW.atOffset(ZoneOffset.UTC));
+
+        ArgumentCaptor<Long[]> lineOrderIdsCaptor = ArgumentCaptor.forClass(Long[].class);
+        verify(lines).insertBatch(
+                lineOrderIdsCaptor.capture(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+        assertThat(lineOrderIdsCaptor.getValue()).containsExactly(501L, 501L, 502L);
+
+        ArgumentCaptor<Long[]> shipmentOrderIdsCaptor = ArgumentCaptor.forClass(Long[].class);
+        verify(shipments).insertBatch(
+                shipmentOrderIdsCaptor.capture(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), org.mockito.ArgumentMatchers.eq(FIXED_NOW));
+        assertThat(shipmentOrderIdsCaptor.getValue()).containsExactly(501L, 502L);
+
+        verify(orders, never()).save(any());
+        verify(lines, never()).saveAll(any());
+        verify(shipments, never()).save(any());
     }
 
     private static ShopOrderRepository.PendingOrderCandidateProjection pendingCandidateProjection(long id, Instant createdAt) {

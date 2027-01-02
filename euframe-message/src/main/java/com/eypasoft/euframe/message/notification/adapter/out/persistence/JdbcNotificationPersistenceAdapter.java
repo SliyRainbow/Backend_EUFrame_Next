@@ -8,15 +8,20 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /** Bounded keyset queries and recipient-scoped mutations for notification facts. */
 @Repository
@@ -46,6 +51,67 @@ public class JdbcNotificationPersistenceAdapter implements NotificationPersisten
                 .addValue("payload", writePayload(notification.payload()))
                 .addValue("dedupeKey", notification.dedupeKey(), java.sql.Types.VARCHAR),
                 this::mapRow).stream().findFirst();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<NotificationRecord> insertAllIfAbsent(List<NewNotification> batch) {
+        if (batch == null || batch.isEmpty()) {
+            return List.of();
+        }
+        List<NewNotification> items = batch.stream().filter(java.util.Objects::nonNull).toList();
+        if (items.isEmpty()) {
+            return List.of();
+        }
+        int size = items.size();
+        Object[] userIds = new Object[size];
+        Object[] types = new Object[size];
+        Object[] actorIds = new Object[size];
+        Object[] targetTypes = new Object[size];
+        Object[] targetIds = new Object[size];
+        Object[] payloads = new Object[size];
+        Object[] dedupeKeys = new Object[size];
+        for (int i = 0; i < size; i++) {
+            NewNotification n = items.get(i);
+            userIds[i] = n.userId();
+            types[i] = n.type();
+            actorIds[i] = n.actorId();
+            targetTypes[i] = n.targetType();
+            targetIds[i] = n.targetId();
+            payloads[i] = writePayload(n.payload());
+            dedupeKeys[i] = n.dedupeKey();
+        }
+        return jdbc.query("""
+                INSERT INTO message.notification
+                    (user_id, type, actor_id, target_type, target_id, payload, dedupe_key)
+                SELECT
+                    u.user_id,
+                    u.type,
+                    u.actor_id,
+                    u.target_type,
+                    u.target_id,
+                    CAST(u.payload AS jsonb),
+                    u.dedupe_key
+                FROM unnest(
+                    :userIds,
+                    :types,
+                    :actorIds,
+                    :targetTypes,
+                    :targetIds,
+                    :payloads,
+                    :dedupeKeys
+                ) AS u(user_id, type, actor_id, target_type, target_id, payload, dedupe_key)
+                ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
+                RETURNING id, user_id, type, actor_id, target_type, target_id, payload, read_at, created_at
+                """, new MapSqlParameterSource()
+                .addValue("userIds", new SqlArrayValue("bigint", userIds))
+                .addValue("types", new SqlArrayValue("text", types))
+                .addValue("actorIds", new SqlArrayValue("bigint", actorIds))
+                .addValue("targetTypes", new SqlArrayValue("text", targetTypes))
+                .addValue("targetIds", new SqlArrayValue("text", targetIds))
+                .addValue("payloads", new SqlArrayValue("text", payloads))
+                .addValue("dedupeKeys", new SqlArrayValue("text", dedupeKeys)),
+                this::mapRow);
     }
 
     @Override
@@ -123,6 +189,35 @@ public class JdbcNotificationPersistenceAdapter implements NotificationPersisten
                 rs.getBoolean("mute_mentions"),
                 rs.getBoolean("mute_likes"),
                 rs.getBoolean("mute_system"))).stream().findFirst().orElse(NotificationPreferences.DEFAULT);
+    }
+
+    @Override
+    public Map<Long, NotificationPreferences> findPreferencesByUserIds(Collection<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return Map.of();
+        }
+        Set<Long> uniqueIds = new LinkedHashSet<>();
+        for (Long userId : userIds) {
+            if (userId != null) {
+                uniqueIds.add(userId);
+            }
+        }
+        if (uniqueIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, NotificationPreferences> result = new HashMap<>();
+        jdbc.query("""
+                SELECT user_id, mute_replies, mute_mentions, mute_likes, mute_system
+                FROM message.notification_preference
+                WHERE user_id IN (:userIds)
+                """, Map.of("userIds", uniqueIds), rs -> {
+            result.put(rs.getLong("user_id"), new NotificationPreferences(
+                    rs.getBoolean("mute_replies"),
+                    rs.getBoolean("mute_mentions"),
+                    rs.getBoolean("mute_likes"),
+                    rs.getBoolean("mute_system")));
+        });
+        return Map.copyOf(result);
     }
 
     @Override

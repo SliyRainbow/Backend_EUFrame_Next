@@ -3,7 +3,7 @@ package com.eypasoft.euframe;
 import com.eypasoft.euframe.testsupport.PostgresTestImage;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -19,7 +19,7 @@ class CommerceProductShowcaseVideoMigrationTest {
 
     @Test
     void backfillsLegacyProductVideoAndProtectsReferencedVideoAssetFromDeletion() throws Exception {
-        try (var postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
+        try (var postgres = new PostgreSQLContainer(PostgresTestImage.NAME)) {
             postgres.start();
             migrate(postgres, "148");
             try (var connection = DriverManager.getConnection(
@@ -85,7 +85,7 @@ class CommerceProductShowcaseVideoMigrationTest {
         }
     }
 
-    private static void migrate(PostgreSQLContainer<?> postgres, String target) {
+    private static void migrate(PostgreSQLContainer postgres, String target) {
         Flyway.configure()
                 .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
                 .locations("classpath:db/migration")

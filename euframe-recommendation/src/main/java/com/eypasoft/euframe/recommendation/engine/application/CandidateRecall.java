@@ -131,16 +131,6 @@ public class CandidateRecall {
         return pool;
     }
 
-    /** 和种子作品相似的作品：共同互动一份，共同浏览打折后加上。viewerId 本人的记录不算。 */
-    Map<Long, AnchoredScore> similarTo(Map<Long, Double> seedWeights, long viewerId) {
-        CompletableFuture<List<CoOccurrence>> coEngagedFuture =
-                ParallelReads.supply(() -> coEngaged(seedWeights.keySet(), viewerId), executor);
-        CompletableFuture<List<CoOccurrence>> coViewedFuture =
-                ParallelReads.supply(() -> coViewed(seedWeights.keySet(), viewerId), executor);
-        ParallelReads.awaitAll(coEngagedFuture, coViewedFuture);
-        return combineSimilar(seedWeights, coEngagedFuture.join(), coViewedFuture.join());
-    }
-
     CompletableFuture<Map<Long, AnchoredScore>> similarToAsync(Map<Long, Double> seedWeights, long viewerId) {
         CompletableFuture<List<CoOccurrence>> coEngagedFuture =
                 ParallelReads.supply(() -> coEngaged(seedWeights.keySet(), viewerId), executor);

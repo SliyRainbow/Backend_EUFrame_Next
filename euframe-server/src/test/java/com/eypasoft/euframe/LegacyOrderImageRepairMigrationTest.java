@@ -3,7 +3,7 @@ package com.eypasoft.euframe;
 import com.eypasoft.euframe.testsupport.PostgresTestImage;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.sql.DriverManager;
 
@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class LegacyOrderImageRepairMigrationTest {
     @Test
     void quarantinesUnverifiedLegacyImagesAndPreservesLaterOrderSnapshots() throws Exception {
-        try (var postgres = new PostgreSQLContainer<>(PostgresTestImage.NAME)) {
+        try (var postgres = new PostgreSQLContainer(PostgresTestImage.NAME)) {
             postgres.start();
             migrate(postgres, "133");
             try (var connection = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
@@ -45,7 +45,7 @@ class LegacyOrderImageRepairMigrationTest {
         }
     }
 
-    private void migrate(PostgreSQLContainer<?> database, String target) {
+    private void migrate(PostgreSQLContainer database, String target) {
         Flyway.configure().dataSource(database.getJdbcUrl(), database.getUsername(), database.getPassword())
                 .locations("classpath:db/migration").target(target).load().migrate();
     }
