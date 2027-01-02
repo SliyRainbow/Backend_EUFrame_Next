@@ -8,12 +8,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 
 import javax.sql.DataSource;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -472,6 +478,154 @@ class JdbcInteractionPersistenceIntegrationTest {
                 "Expected HOT unpinned cursor page to use idx_comment_root_hot:\n" + hotPage3Plan);
         assertFalse(hotPage3Plan.contains("Sort"),
                 "Expected HOT unpinned cursor page to avoid Sort:\n" + hotPage3Plan);
+    }
+
+    @Test
+    void findCommentsUsesUnnestPreviewAndSkipsReplyCountQueryUnlessAnyRootHasThreeOrMoreReplies() {
+        var root0 = persistence.createComment(ARTICLE_ID, USER_ID, null, null, "Root 0", "<p>Root 0</p>", List.of());
+
+        var root1 = persistence.createComment(ARTICLE_ID, USER_ID, null, null, "Root 1", "<p>Root 1</p>", List.of());
+        var r1a = persistence.createComment(ARTICLE_ID, REPLY_USER_ID, root1.id(), USER_ID, "R1a", "<p>R1a</p>", List.of());
+
+        var root2 = persistence.createComment(ARTICLE_ID, USER_ID, null, null, "Root 2", "<p>Root 2</p>", List.of());
+        var r2a = persistence.createComment(ARTICLE_ID, REPLY_USER_ID, root2.id(), USER_ID, "R2a", "<p>R2a</p>", List.of());
+        var r2b = persistence.createComment(ARTICLE_ID, USER_ID, root2.id(), REPLY_USER_ID, "R2b", "<p>R2b</p>", List.of());
+
+        RecordingNamedJdbc recordingJdbc = new RecordingNamedJdbc(dataSource);
+        JdbcInteractionPersistenceAdapter probed = new JdbcInteractionPersistenceAdapter(recordingJdbc);
+
+        // 1. All roots have 0, 1, or 2 replies -> Query 3 (COUNT(*)) is skipped
+        recordingJdbc.clear();
+        var smallSlice = probed.findComments(ARTICLE_ID, USER_ID, null, 10, false);
+        assertEquals(2, recordingJdbc.queries().size());
+        String previewSql = recordingJdbc.queries().get(1).sql();
+        assertTrue(previewSql.contains("unnest(CAST(ARRAY[:rootIds] AS bigint[])) AS root(id)"),
+                "Expected preview query to use unnest:\n" + previewSql);
+        assertFalse(previewSql.contains("FROM interaction.comment root"),
+                "Expected preview query not to self-join interaction.comment root:\n" + previewSql);
+        assertFalse(recordingJdbc.queries().stream().anyMatch(q -> q.sql().toLowerCase().contains("count(*)")),
+                "Expected COUNT(*) query to be skipped when all roots have < 3 replies");
+
+        assertFalse(smallSlice.hasMore());
+        assertNull(smallSlice.nextCursor());
+        assertEquals(List.of(root2.id(), root1.id(), root0.id()),
+                smallSlice.roots().stream().map(r -> r.id()).toList());
+        var smallById = smallSlice.roots().stream().collect(Collectors.toMap(r -> r.id(), Function.identity()));
+        assertEquals(0L, smallById.get(root0.id()).childCount());
+        assertEquals(List.of(), smallById.get(root0.id()).children());
+        assertEquals(1L, smallById.get(root1.id()).childCount());
+        assertEquals(List.of(r1a.id()), smallById.get(root1.id()).children().stream().map(r -> r.id()).toList());
+        assertEquals(2L, smallById.get(root2.id()).childCount());
+        assertEquals(List.of(r2a.id(), r2b.id()), smallById.get(root2.id()).children().stream().map(r -> r.id()).toList());
+
+        // 2. Add roots with 3 and 5 replies -> Query 3 runs only for overflow roots
+        var root3 = persistence.createComment(ARTICLE_ID, USER_ID, null, null, "Root 3", "<p>Root 3</p>", List.of());
+        var r3a = persistence.createComment(ARTICLE_ID, USER_ID, root3.id(), USER_ID, "R3a", "<p>R3a</p>", List.of());
+        var r3b = persistence.createComment(ARTICLE_ID, REPLY_USER_ID, root3.id(), USER_ID, "R3b", "<p>R3b</p>", List.of());
+        var r3c = persistence.createComment(ARTICLE_ID, REPLY_USER_ID, root3.id(), USER_ID, "R3c", "<p>R3c</p>", List.of());
+
+        var root5 = persistence.createComment(ARTICLE_ID, USER_ID, null, null, "Root 5", "<p>Root 5</p>", List.of());
+        var r5a = persistence.createComment(ARTICLE_ID, USER_ID, root5.id(), USER_ID, "R5a", "<p>R5a</p>", List.of());
+        var r5b = persistence.createComment(ARTICLE_ID, USER_ID, root5.id(), USER_ID, "R5b", "<p>R5b</p>", List.of());
+        var r5c = persistence.createComment(ARTICLE_ID, REPLY_USER_ID, root5.id(), USER_ID, "R5c", "<p>R5c</p>", List.of());
+        persistence.createComment(ARTICLE_ID, REPLY_USER_ID, root5.id(), USER_ID, "R5d", "<p>R5d</p>", List.of());
+        persistence.createComment(ARTICLE_ID, REPLY_USER_ID, root5.id(), USER_ID, "R5e", "<p>R5e</p>", List.of());
+
+        recordingJdbc.clear();
+        var mixedSlice = probed.findComments(ARTICLE_ID, USER_ID, null, 10, false);
+        assertEquals(3, recordingJdbc.queries().size());
+        RecordedQuery countQuery = recordingJdbc.queries().get(2);
+        assertTrue(countQuery.sql().contains("parent_id IN (:overflowRootIds)"),
+                "Expected COUNT(*) query to filter by :overflowRootIds:\n" + countQuery.sql());
+        assertEquals(List.of(root5.id(), root3.id()), countQuery.params().getValue("overflowRootIds"));
+
+        Map<Long, ?> mixedById = mixedSlice.roots().stream().collect(Collectors.toMap(r -> r.id(), Function.identity()));
+        assertEquals(5, mixedById.size());
+        var loaded5 = mixedSlice.roots().get(0);
+        var loaded3 = mixedSlice.roots().get(1);
+        var loaded2 = mixedSlice.roots().get(2);
+        var loaded1 = mixedSlice.roots().get(3);
+        var loaded0 = mixedSlice.roots().get(4);
+        assertEquals(root5.id(), loaded5.id());
+        assertEquals(5L, loaded5.childCount());
+        assertEquals(List.of(r5a.id(), r5b.id(), r5c.id()), loaded5.children().stream().map(r -> r.id()).toList());
+        assertEquals(root3.id(), loaded3.id());
+        assertEquals(3L, loaded3.childCount());
+        assertEquals(List.of(r3a.id(), r3b.id(), r3c.id()), loaded3.children().stream().map(r -> r.id()).toList());
+        assertEquals(root2.id(), loaded2.id());
+        assertEquals(2L, loaded2.childCount());
+        assertEquals(List.of(r2a.id(), r2b.id()), loaded2.children().stream().map(r -> r.id()).toList());
+        assertEquals(root1.id(), loaded1.id());
+        assertEquals(1L, loaded1.childCount());
+        assertEquals(List.of(r1a.id()), loaded1.children().stream().map(r -> r.id()).toList());
+        assertEquals(root0.id(), loaded0.id());
+        assertEquals(0L, loaded0.childCount());
+        assertEquals(List.of(), loaded0.children());
+
+        // 3. Pagination across pages: overflow page runs 3 queries, subsequent non-overflow page skips Query 3
+        recordingJdbc.clear();
+        var page1 = probed.findComments(ARTICLE_ID, USER_ID, null, 2, false);
+        assertEquals(3, recordingJdbc.queries().size());
+        assertTrue(page1.hasMore());
+        assertEquals(root3.id(), page1.nextCursor());
+        assertEquals(List.of(root5.id(), root3.id()), page1.roots().stream().map(r -> r.id()).toList());
+
+        recordingJdbc.clear();
+        var page2 = probed.findComments(ARTICLE_ID, USER_ID, page1.nextCursor(), 3, false);
+        assertEquals(2, recordingJdbc.queries().size());
+        assertFalse(page2.hasMore());
+        assertNull(page2.nextCursor());
+        assertEquals(List.of(root2.id(), root1.id(), root0.id()), page2.roots().stream().map(r -> r.id()).toList());
+
+        // 4. Blocked-author filtering reduces visible replies below 3 -> Query 3 is skipped
+        recordingJdbc.clear();
+        var filteredSlice = probed.findComments(ARTICLE_ID, USER_ID, null, 10, false, Set.of(REPLY_USER_ID));
+        assertEquals(2, recordingJdbc.queries().size());
+        var filteredById = filteredSlice.roots().stream().collect(Collectors.toMap(r -> r.id(), Function.identity()));
+        assertEquals(2L, filteredById.get(root5.id()).childCount());
+        assertEquals(List.of(r5a.id(), r5b.id()), filteredById.get(root5.id()).children().stream().map(r -> r.id()).toList());
+        assertEquals(1L, filteredById.get(root3.id()).childCount());
+        assertEquals(List.of(r3a.id()), filteredById.get(root3.id()).children().stream().map(r -> r.id()).toList());
+        assertEquals(1L, filteredById.get(root2.id()).childCount());
+        assertEquals(List.of(r2b.id()), filteredById.get(root2.id()).children().stream().map(r -> r.id()).toList());
+        assertEquals(0L, filteredById.get(root1.id()).childCount());
+        assertEquals(List.of(), filteredById.get(root1.id()).children());
+    }
+
+    private record RecordedQuery(String sql, SqlParameterSource params) { }
+
+    private static final class RecordingNamedJdbc extends NamedParameterJdbcTemplate {
+        private final List<RecordedQuery> queries = new ArrayList<>();
+
+        private RecordingNamedJdbc(DataSource dataSource) {
+            super(dataSource);
+        }
+
+        @Override
+        public <T> List<T> query(String sql, SqlParameterSource paramSource, RowMapper<T> rowMapper) {
+            queries.add(new RecordedQuery(sql, paramSource));
+            return super.query(sql, paramSource, rowMapper);
+        }
+
+        @Override
+        public <T> T query(String sql, SqlParameterSource paramSource, ResultSetExtractor<T> rse) {
+            queries.add(new RecordedQuery(sql, paramSource));
+            return super.query(sql, paramSource, rse);
+        }
+
+        @Override
+        public <T> T queryForObject(String sql, SqlParameterSource paramSource, RowMapper<T> rowMapper) {
+            queries.add(new RecordedQuery(sql, paramSource));
+            return super.queryForObject(sql, paramSource, rowMapper);
+        }
+
+        private void clear() {
+            queries.clear();
+        }
+
+        private List<RecordedQuery> queries() {
+            return List.copyOf(queries);
+        }
     }
 
     private static final class CapturingNamedJdbc extends NamedParameterJdbcTemplate {
