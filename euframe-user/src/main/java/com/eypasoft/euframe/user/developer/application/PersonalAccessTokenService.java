@@ -111,14 +111,7 @@ public class PersonalAccessTokenService implements ManagePersonalAccessTokens {
     }
 
     private static String normalizeName(String rawName) {
-        if (rawName == null || rawName.isBlank()) {
-            throw new BusinessException(400, "developer.invalid_token_name", "令牌名称不能为空");
-        }
-        String trimmed = rawName.strip();
-        if (trimmed.length() > 80) {
-            throw new BusinessException(400, "developer.invalid_token_name", "令牌名称不能超过 80 个字符");
-        }
-        return trimmed;
+        return DeveloperNameRules.normalize(rawName, "developer.invalid_token_name", "令牌名称");
     }
 
     private static BusinessException missing() {
