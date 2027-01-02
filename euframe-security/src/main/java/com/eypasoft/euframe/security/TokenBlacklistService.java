@@ -5,6 +5,7 @@ import org.springframework.stereotype.Component;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -86,6 +87,36 @@ public class TokenBlacklistService {
     public boolean isUserTokenRevoked(Long userId, long iatMs) {
         if (userId == null || iatMs <= 0) return false;
         String cutoff = redisTemplate.opsForValue().get(USER_CUTOFF_PREFIX + userId);
+        return isBeforeUserCutoff(userId, iatMs, cutoff);
+    }
+
+    /**
+     * 合并检查单条 jti 黑名单与用户级 cutoff，在两个输入都存在时只发一次 Redis MGET。
+     *
+     * @param jti     token 的 jti claim
+     * @param userId  token 的 userId claim
+     * @param iatMs   token 的 iat 毫秒时间戳
+     * @return        true 表示该 token 已被吊销，filter 应拒绝
+     */
+    public boolean isTokenRevoked(String jti, Long userId, long iatMs) {
+        boolean hasJti = jti != null && !jti.isBlank();
+        boolean hasUserCutoff = userId != null && iatMs > 0;
+        if (hasJti && hasUserCutoff) {
+            List<String> values = redisTemplate.opsForValue()
+                    .multiGet(List.of(KEY_PREFIX + jti, USER_CUTOFF_PREFIX + userId));
+            if (values == null || values.size() < 2) {
+                log.error("JWT revocation multiGet returned unexpected result; failing closed userId={}", userId);
+                return true;
+            }
+            if (values.get(0) != null) return true;
+            return isBeforeUserCutoff(userId, iatMs, values.get(1));
+        }
+        if (hasJti) return isRevoked(jti);
+        if (hasUserCutoff) return isUserTokenRevoked(userId, iatMs);
+        return false;
+    }
+
+    private boolean isBeforeUserCutoff(Long userId, long iatMs, String cutoff) {
         if (cutoff == null) return false;
         try {
             return iatMs / 1000 < Long.parseLong(cutoff) / 1000;

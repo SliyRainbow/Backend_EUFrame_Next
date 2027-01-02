@@ -117,8 +117,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (nativeAccess != fromBearer) return;
         if ((!JwtUtil.ACCESS_SCOPE.equals(token.scope()) && !nativeAccess) || token.userId() == null
                 || token.userId() <= 0 || token.tokenVersion() < 0) return;
-        if (token.jti() != null && tokenBlacklist.isRevoked(token.jti())) return;
-        if (tokenBlacklist.isUserTokenRevoked(token.userId(), token.issuedAtMillis())) return;
+        if (tokenBlacklist.isTokenRevoked(token.jti(), token.userId(), token.issuedAtMillis())) return;
         if (token.sessionId() == null) {
             request.setAttribute(EXPIRED_TOKEN_ATTRIBUTE, Boolean.TRUE);
             return;
