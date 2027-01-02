@@ -37,15 +37,6 @@ public class JpaGrowthRewardAdapter implements GrowthRewardPersistencePort {
     }
 
     @Override
-    public Map<String, Long> taskCompletions(Long userId, Instant since) {
-        Map<String, Long> counts = new HashMap<>();
-        for (var row : rewards.countByTaskSince(userId, since)) {
-            if (row.getTaskCode() != null) counts.merge(row.getTaskCode(), row.getDone(), Math::max);
-        }
-        return Map.copyOf(counts);
-    }
-
-    @Override
     public Map<String, TaskCompletionSummary> taskCompletionSummaries(
             Long userId, Collection<String> taskCodes, Instant startOfToday) {
         if (taskCodes == null || taskCodes.isEmpty()) return Map.of();
