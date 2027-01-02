@@ -23,7 +23,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
-import java.util.Set;
 
 /**
  * 版主在前台行使治理权的入口。
@@ -206,10 +205,7 @@ public class ForumModerationController {
     }
     /** 全站管理身份不受版块限制；与 ForumTopicController 的角色判定保持一致。 */
     private static boolean isSiteWide(Authentication authentication) {
-        if (authentication == null) return false;
-        Set<String> wanted = Set.of("ROLE_ADMIN", "ROLE_EDITOR");
-        return authentication.getAuthorities().stream()
-                .anyMatch(authority -> wanted.contains(authority.getAuthority()));
+        return ForumViewerResolver.isSiteWideModerator(authentication);
     }
 
     record ReviewRequest(boolean approve, @Size(max = 500) String reason) { }

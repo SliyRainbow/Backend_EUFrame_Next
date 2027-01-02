@@ -1,10 +1,10 @@
 package com.eypasoft.euframe.admin.controller;
 
-import com.eypasoft.euframe.common.exception.BusinessException;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.response.ApiData;
 import com.eypasoft.euframe.common.security.AuthenticatedPrincipals;
 import com.eypasoft.euframe.common.security.AuthenticatedUser;
+import com.eypasoft.euframe.common.utils.EnumQueryParams;
 import com.eypasoft.euframe.forum.api.ManageForumTagsUseCase;
 import com.eypasoft.euframe.forum.api.ManageForumTagsUseCase.TagListFilter;
 import com.eypasoft.euframe.forum.application.query.ForumAdministrationView;
@@ -29,8 +29,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.Locale;
 
 /**
  * 社区论坛话题（{@code TOPIC}）与帖子微标签（{@code TAG}）管理后台控制器。
@@ -118,13 +116,8 @@ public class AdminForumTagController {
     }
 
     private static TagListFilter parseFilter(String raw) {
-        if (raw == null || raw.isBlank()) return TagListFilter.TOPIC;
-        return switch (raw.trim().toUpperCase(Locale.ROOT)) {
-            case "TOPIC" -> TagListFilter.TOPIC;
-            case "TAG" -> TagListFilter.TAG;
-            case "UNUSED" -> TagListFilter.UNUSED;
-            default -> throw new BusinessException(400, "不支持的话题/标签筛选条件");
-        };
+        TagListFilter parsed = EnumQueryParams.parseOptional(raw, TagListFilter.class, "不支持的话题/标签筛选条件");
+        return parsed == null ? TagListFilter.TOPIC : parsed;
     }
     record CreateTagRequest(
             @Size(max = 8) String kind,

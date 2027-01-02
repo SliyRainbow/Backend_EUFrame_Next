@@ -11,8 +11,11 @@ final class ForumViewerResolver {
     static Viewer resolve(AuthenticatedUser user, Authentication authentication) {
         boolean vip = authentication != null && authentication.getAuthorities().stream()
                 .anyMatch(role -> "ROLE_VIP".equals(role.getAuthority()));
-        boolean moderator = authentication != null && authentication.getAuthorities().stream()
+        return new Viewer(user == null ? null : user.getId(), vip, isSiteWideModerator(authentication));
+    }
+
+    static boolean isSiteWideModerator(Authentication authentication) {
+        return authentication != null && authentication.getAuthorities().stream()
                 .anyMatch(role -> "ROLE_ADMIN".equals(role.getAuthority()) || "ROLE_EDITOR".equals(role.getAuthority()));
-        return new Viewer(user == null ? null : user.getId(), vip, moderator);
     }
 }
