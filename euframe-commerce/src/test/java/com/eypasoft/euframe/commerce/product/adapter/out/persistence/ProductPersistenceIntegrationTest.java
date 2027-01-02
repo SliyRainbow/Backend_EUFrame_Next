@@ -13,6 +13,7 @@ import com.eypasoft.euframe.commerce.product.domain.SkuPricing;
 import com.eypasoft.euframe.common.model.PageWindow;
 import com.eypasoft.euframe.testsupport.PostgresIntegrationDatabase;
 import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.resource.jdbc.spi.StatementInspector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,8 +26,10 @@ import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
+import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -34,8 +37,13 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -55,12 +63,19 @@ class ProductPersistenceIntegrationTest {
     private static final Instant FIXED_NOW = Instant.parse("2026-09-20T12:00:00Z");
 
     private EntityManagerFactory entityManagerFactory;
+    private PlatformTransactionManager transactionManager;
     private ProductPersistencePort storage;
+    private List<String> executedSql;
     private long merchantId;
 
     @BeforeEach
     void setUp() {
-        DataSource source = PostgresIntegrationDatabase.dataSource();
+        executedSql = Collections.synchronizedList(new ArrayList<>());
+        StatementInspector inspector = sql -> {
+            executedSql.add(sql);
+            return sql;
+        };
+        DataSource source = inspectingDataSource(PostgresIntegrationDatabase.dataSource(), inspector);
         LocalContainerEntityManagerFactoryBean factory = new LocalContainerEntityManagerFactoryBean();
         factory.setDataSource(source);
         factory.setPackagesToScan(ProductPersistenceUnit.PACKAGES);
@@ -68,15 +83,16 @@ class ProductPersistenceIntegrationTest {
         factory.afterPropertiesSet();
         entityManagerFactory = factory.getObject();
 
-        PlatformTransactionManager transactions = new JpaTransactionManager(entityManagerFactory);
+        transactionManager = new JpaTransactionManager(entityManagerFactory);
         var sharedEm = SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory);
         JpaRepositoryFactory repositories = new JpaRepositoryFactory(sharedEm);
         storage = new JpaProductStorageAdapter(
-                transactional(repositories.getRepository(ProductRepository.class), transactions),
-                transactional(repositories.getRepository(ProductSkuRepository.class), transactions),
-                transactional(repositories.getRepository(ProductImageRepository.class), transactions),
-                transactional(repositories.getRepository(ProductAttributeRepository.class), transactions),
-                Clock.fixed(FIXED_NOW, ZoneOffset.UTC), new NamedParameterJdbcTemplate(source));
+                transactional(repositories.getRepository(ProductRepository.class), transactionManager),
+                transactional(repositories.getRepository(ProductSkuRepository.class), transactionManager),
+                transactional(repositories.getRepository(ProductImageRepository.class), transactionManager),
+                transactional(repositories.getRepository(ProductAttributeRepository.class), transactionManager),
+                Clock.fixed(FIXED_NOW, ZoneOffset.UTC),
+                new NamedParameterJdbcTemplate(source));
 
         for (long id : new long[]{OWNER_ID, REVIEWER_ID}) {
             executeSql("INSERT INTO identity.user_account (id, password, role, status, created_at,"
@@ -376,6 +392,81 @@ class ProductPersistenceIntegrationTest {
         assertThat(countRows("product_attribute", saved.id())).isZero();
     }
 
+    @Test
+    void savingMaxMediaUsesAtMostFourSqlStatementsAndPreservesOrderAndTimestamps() {
+        List<String> initialImages = IntStream.range(0, ProductMedia.MAX_IMAGES)
+                .mapToObj(i -> "/gallery/init-" + i + ".jpg")
+                .toList();
+        List<ProductMedia.ProductAttribute> initialAttributes = IntStream.range(0, ProductMedia.MAX_ATTRIBUTES)
+                .mapToObj(i -> new ProductMedia.ProductAttribute("参数" + i, "初值" + i))
+                .toList();
+        Product draft = Product.draft(merchantId, listing("满配周边"),
+                new ProductMedia(initialImages, initialAttributes));
+        draft.addSku(sku("默认", new BigDecimal("99.00"), null, 10));
+
+        executedSql.clear();
+        Product saved = storage.save(draft);
+
+        List<String> createMediaSql = mediaSqlStatements();
+        assertThat(createMediaSql).hasSize(4);
+        assertThat(createMediaSql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).startsWith("select"));
+
+        Product reloaded = storage.findById(saved.id()).orElseThrow();
+        assertThat(reloaded.media().imageUrls()).containsExactlyElementsOf(initialImages);
+        assertThat(reloaded.media().attributes()).containsExactlyElementsOf(initialAttributes);
+        assertThat(mediaSortOrders("product_image", saved.id()))
+                .containsExactlyElementsOf(IntStream.range(0, ProductMedia.MAX_IMAGES).boxed().toList());
+        assertThat(mediaSortOrders("product_attribute", saved.id()))
+                .containsExactlyElementsOf(IntStream.range(0, ProductMedia.MAX_ATTRIBUTES).boxed().toList());
+        assertThat(mediaCreatedAt("product_image", saved.id())).containsOnly(FIXED_NOW);
+        assertThat(mediaCreatedAt("product_attribute", saved.id())).containsOnly(FIXED_NOW);
+
+        List<String> updatedImages = IntStream.range(0, ProductMedia.MAX_IMAGES)
+                .mapToObj(i -> "/gallery/updated-" + (ProductMedia.MAX_IMAGES - 1 - i) + ".jpg")
+                .toList();
+        List<ProductMedia.ProductAttribute> updatedAttributes = IntStream.range(0, ProductMedia.MAX_ATTRIBUTES)
+                .mapToObj(i -> new ProductMedia.ProductAttribute("新参数" + i, "新值" + i))
+                .toList();
+        saved.editByMerchant(listing("满配周边-改"), new ProductMedia(updatedImages, updatedAttributes), false);
+
+        executedSql.clear();
+        storage.save(saved);
+
+        List<String> replaceMediaSql = mediaSqlStatements();
+        assertThat(replaceMediaSql).hasSize(4);
+        assertThat(replaceMediaSql).noneMatch(sql -> sql.toLowerCase(Locale.ROOT).startsWith("select"));
+
+        Product reloadedAfterUpdate = storage.findById(saved.id()).orElseThrow();
+        assertThat(reloadedAfterUpdate.media().imageUrls()).containsExactlyElementsOf(updatedImages);
+        assertThat(reloadedAfterUpdate.media().attributes()).containsExactlyElementsOf(updatedAttributes);
+
+        saved.editByMerchant(listing("满配周边-清空"), ProductMedia.empty(), false);
+        executedSql.clear();
+        storage.save(saved);
+
+        List<String> clearMediaSql = mediaSqlStatements();
+        assertThat(clearMediaSql).hasSize(2);
+        assertThat(countRows("product_image", saved.id())).isZero();
+        assertThat(countRows("product_attribute", saved.id())).isZero();
+    }
+
+    @Test
+    void savingNewProductWithMediaInsideSingleTransactionFlushesParentBeforeJdbcInserts() {
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        Product draft = Product.draft(merchantId, listing("事务内新建"),
+                new ProductMedia(List.of("/tx-1.jpg", "/tx-2.jpg"),
+                        List.of(new ProductMedia.ProductAttribute("材质", "金属"))));
+        draft.addSku(sku("默认", new BigDecimal("49.00"), null, 5));
+
+        Product saved = tx.execute(status -> storage.save(draft));
+
+        assertThat(saved).isNotNull();
+        Product reloaded = storage.findById(saved.id()).orElseThrow();
+        assertThat(reloaded.media().imageUrls()).containsExactly("/tx-1.jpg", "/tx-2.jpg");
+        assertThat(reloaded.media().attributes())
+                .containsExactly(new ProductMedia.ProductAttribute("材质", "金属"));
+    }
+
 
     private static ProductListing listing(String title) {
         return new ProductListing(title, null, null, null, null);
@@ -453,6 +544,68 @@ class ProductPersistenceIntegrationTest {
         } catch (SQLException exception) {
             throw new IllegalStateException(exception);
         }
+    }
+
+    private List<String> mediaSqlStatements() {
+        return executedSql.stream()
+                .filter(sql -> {
+                    String lower = sql.toLowerCase(Locale.ROOT);
+                    return lower.contains("product_image") || lower.contains("product_attribute");
+                })
+                .toList();
+    }
+
+    private List<Integer> mediaSortOrders(String table, long productId) {
+        List<Integer> orders = new ArrayList<>();
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery(
+                     "SELECT sort_order FROM commerce." + table
+                             + " WHERE product_id = " + productId + " ORDER BY sort_order ASC")) {
+            while (rs.next()) {
+                orders.add(rs.getInt(1));
+            }
+            return orders;
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    private List<Instant> mediaCreatedAt(String table, long productId) {
+        List<Instant> timestamps = new ArrayList<>();
+        try (Connection connection = PostgresIntegrationDatabase.dataSource().getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery(
+                     "SELECT created_at FROM commerce." + table + " WHERE product_id = " + productId)) {
+            while (rs.next()) {
+                timestamps.add(rs.getObject(1, OffsetDateTime.class).toInstant());
+            }
+            return timestamps;
+        } catch (SQLException exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    private static DataSource inspectingDataSource(DataSource delegate, StatementInspector inspector) {
+        return (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (proxy, method, args) -> {
+                    Object result = method.invoke(delegate, args);
+                    if ("getConnection".equals(method.getName()) && result instanceof Connection connection) {
+                        return Proxy.newProxyInstance(
+                                Connection.class.getClassLoader(),
+                                new Class<?>[]{Connection.class},
+                                (connProxy, connMethod, connArgs) -> {
+                                    if ("prepareStatement".equals(connMethod.getName())
+                                            && connArgs != null && connArgs.length > 0 && connArgs[0] instanceof String sql) {
+                                        inspector.inspect(sql);
+                                    }
+                                    return connMethod.invoke(connection, connArgs);
+                                });
+                    }
+                    return result;
+                });
     }
 
     private void executeSql(String sql) {
