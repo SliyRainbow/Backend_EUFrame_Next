@@ -35,11 +35,52 @@ jobs:
           java-version: '21'
           cache: maven
 
+      - name: Cache MinIO integration image
+        id: minio-image-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/euframe-minio-image
+          key: minio-integration-image-${{ runner.os }}-${{ hashFiles('euframe-storage-adapter/src/test/resources/minio/Dockerfile', 'euframe-testkit/src/main/resources/META-INF/euframe/middleware-images.properties') }}
+
+      - name: Load cached MinIO integration image
+        if: steps.minio-image-cache.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          ARCHIVE="$HOME/.cache/euframe-minio-image/minio-integration.tar"
+          if [ -s "$ARCHIVE" ]; then
+            if ! docker load -i "$ARCHIVE"; then
+              echo "::warning::Failed to load cached MinIO image archive; falling back to source build."
+              rm -f "$ARCHIVE"
+            fi
+          else
+            echo "::warning::Cached MinIO image archive is missing or empty; falling back to source build."
+          fi
+
       # Testcontainers 管理 PostgreSQL / Redis / RabbitMQ / MinIO 测试容器；
       # ubuntu-latest 自带 Docker，无需额外 service 容器。
       # 配置与 HTTP/STOMP 集成测试显式注入环境，不依赖开发机的 .env。
       - name: Build and test
         run: mvn -B --no-transfer-progress verify
+
+      - name: Save MinIO integration image to cache
+        if: steps.minio-image-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          IMAGE="$(docker images --format '{{.Repository}}:{{.Tag}}' --filter 'reference=euframe_next/minio-integration:*' | awk '!seen && $0 !~ /:<none>$/ { print; seen=1 }')"
+          if [ -z "$IMAGE" ]; then
+            echo "::warning::No euframe_next/minio-integration image found to cache."
+            exit 0
+          fi
+          mkdir -p "$HOME/.cache/euframe-minio-image"
+          TMP_ARCHIVE="$HOME/.cache/euframe-minio-image/minio-integration.tar.tmp"
+          ARCHIVE="$HOME/.cache/euframe-minio-image/minio-integration.tar"
+          if docker save -o "$TMP_ARCHIVE" "$IMAGE"; then
+            mv -f "$TMP_ARCHIVE" "$ARCHIVE"
+            echo "Saved $IMAGE to $ARCHIVE"
+          else
+            echo "::warning::Failed to export $IMAGE to cache archive."
+            rm -f "$TMP_ARCHIVE" "$ARCHIVE"
+          fi
 
       - name: Set up Node.js for dependency audit
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -59,7 +100,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          if [ ! -f target/osv-audit.json ]; then
+          if [ ! -s target/osv-audit.json ]; then
             {
               echo "### Maven Dependency Audit (OSV)"
               echo ""
@@ -70,7 +111,22 @@ jobs:
 
           node -e '
             const fs = require("node:fs");
-            const report = JSON.parse(fs.readFileSync("target/osv-audit.json", "utf8"));
+            const writeParseFailureSummary = () => {
+              fs.appendFileSync(
+                process.env.GITHUB_STEP_SUMMARY,
+                "### Maven Dependency Audit (OSV)\n\n- Status: Failed to parse audit report JSON.\n"
+              );
+              process.exit(0);
+            };
+            let report;
+            try {
+              report = JSON.parse(fs.readFileSync("target/osv-audit.json", "utf8"));
+            } catch (error) {
+              writeParseFailureSummary();
+            }
+            if (!report || typeof report !== "object" || Array.isArray(report)) {
+              writeParseFailureSummary();
+            }
             const matches = Array.isArray(report.matches) ? report.matches : [];
             const notAffected = Array.isArray(report.notAffected) ? report.notAffected : [];
             const blocking = Array.isArray(report.blocking) ? report.blocking : [];

@@ -66,6 +66,14 @@ jobs:
           git -C frontend rev-parse HEAD
       - name: Install frontend dependencies
         working-directory: frontend
+        env:
+          # postinstall runs `nuxt prepare`, which requires explicit service URLs
+          # in production mode. Scope placeholders to this step so LiveBrowserSmokeIT
+          # injects real loopback ports when launching Playwright.
+          NUXT_API_PROXY_TARGET: http://127.0.0.1:8080
+          NUXT_PUBLIC_API_BASE: ''
+          NUXT_PUBLIC_WS_BASE: http://127.0.0.1:8080
+          NUXT_PUBLIC_SITE_URL: https://ci.invalid
         run: npm ci
       - name: Audit frontend API callers against backend contracts
         working-directory: backend
