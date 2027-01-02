@@ -64,7 +64,7 @@ public class UserSanctionService implements ManageUserSanctionsUseCase, UserSanc
         if (userId == operatorId) throw new BusinessException("不能禁言自己");
         if (days != null && days > MAX_DAYS) throw new BusinessException("禁言时长过长，请改用封禁账号");
         sanctions.lockUser(userId);
-        requireManagementPermission(userId, operatorId);
+        SanctionPermissionGuard.requireManagementPermission(sanctions, userId, operatorId, "无权处置用户禁言");
 
         // 续期语义：先撤掉在生效的，再下一条新的。否则同一个人会挂着多条生效记录，
         // 撤销时到底撤哪条说不清，历史也读不出「当前有效期是多久」。
@@ -87,7 +87,7 @@ public class UserSanctionService implements ManageUserSanctionsUseCase, UserSanc
     @Transactional
     public void unmute(long userId, long operatorId) {
         sanctions.lockUser(userId);
-        requireManagementPermission(userId, operatorId);
+        SanctionPermissionGuard.requireManagementPermission(sanctions, userId, operatorId, "无权处置用户禁言");
         Optional<SanctionRow> active = sanctions.findActive(userId);
         if (sanctions.revokeActive(userId, operatorId) == 0) {
             throw new BusinessException("该用户当前没有生效的禁言");
@@ -97,19 +97,6 @@ public class UserSanctionService implements ManageUserSanctionsUseCase, UserSanc
                 active.map(SanctionRow::id).orElse(0L),
                 active.map(SanctionRow::type).orElse("MUTE"),
                 active.map(SanctionRow::reason).orElse("")));
-    }
-
-    private void requireManagementPermission(long targetId, long operatorId) {
-        var subjects = sanctions.lockSubjects(targetId, operatorId);
-        var actor = subjects.get(operatorId);
-        var target = subjects.get(targetId);
-        if (actor == null || !actor.active() || !List.of("ADMIN", "EDITOR").contains(actor.role())) {
-            throw new BusinessException(403, "无权处置用户禁言");
-        }
-        if (target == null) throw new BusinessException(404, "用户不存在");
-        if ("ADMIN".equals(target.role()) || ("EDITOR".equals(target.role()) && !"ADMIN".equals(actor.role()))) {
-            throw new BusinessException(403, "不能处置受保护的管理账号");
-        }
     }
 
     @Override

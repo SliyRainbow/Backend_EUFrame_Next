@@ -105,7 +105,7 @@ public class SanctionAppealService implements ManageSanctionAppealsUseCase {
         }
 
         sanctions.lockUser(existing.userId());
-        requireManagementPermission(existing.userId(), operatorId);
+        SanctionPermissionGuard.requireManagementPermission(sanctions, existing.userId(), operatorId, "无权审核处罚申诉");
 
         AppealRow updated = appeals.markHandled(appealId, decision.name(), normalizedNote, operatorId)
                 .orElseThrow(() -> new BusinessException(400, "该申诉已被审核处理，请刷新后重试"));
@@ -124,21 +124,6 @@ public class SanctionAppealService implements ManageSanctionAppealsUseCase {
                 sanctionLifted));
 
         return toAdminItems(List.of(updated)).getFirst();
-    }
-
-    private void requireManagementPermission(long targetId, long operatorId) {
-        var subjects = sanctions.lockSubjects(targetId, operatorId);
-        var actor = subjects.get(operatorId);
-        var target = subjects.get(targetId);
-        if (actor == null || !actor.active() || !List.of("ADMIN", "EDITOR").contains(actor.role())) {
-            throw new BusinessException(403, "无权审核处罚申诉");
-        }
-        if (target == null) {
-            throw new BusinessException(404, "用户不存在");
-        }
-        if ("ADMIN".equals(target.role()) || ("EDITOR".equals(target.role()) && !"ADMIN".equals(actor.role()))) {
-            throw new BusinessException(403, "不能处置受保护的管理账号");
-        }
     }
 
     private List<AdminAppealItem> toAdminItems(List<AppealRow> rows) {
