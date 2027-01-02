@@ -257,8 +257,8 @@ class OrderShippingServiceTest {
         ShopOrder order = paidPhysicalOrder();
         service.ship(SHOPKEEPER, order.id(), "顺丰速运", "SF1", null);
 
-        assertThat(orders.findShippedBefore(NOW.minusSeconds(1))).isEmpty();
-        assertThat(orders.findShippedBefore(NOW.plusSeconds(1))).extracting(ShopOrder::id)
+        assertThat(orders.findShippedIdsBefore(NOW.minusSeconds(1), 10)).isEmpty();
+        assertThat(orders.findShippedIdsBefore(NOW.plusSeconds(1), 10))
                 .containsExactly(order.id());
     }
 }

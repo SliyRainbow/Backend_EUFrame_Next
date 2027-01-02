@@ -130,32 +130,11 @@ public interface OrderPersistencePort {
         return findByOrderNo(orderNo).isPresent();
     }
 
-    /** 超时取消扫描：待支付且创建时间早于 {@code before} 的订单，最老的在前，至多 {@code limit} 张。 */
-    List<ShopOrder> findPendingBefore(Instant before, int limit);
-
     /** 超时取消轻量扫描：只取待支付且创建时间早于 {@code before} 的订单 id 与创建时间，最老的在前，至多 {@code limit} 张。 */
-    default List<PendingOrderCandidate> findPendingCandidatesBefore(Instant before, int limit) {
-        if (limit <= 0) return List.of();
-        return findPendingBefore(before, limit).stream()
-                .map(order -> new PendingOrderCandidate(order.id(), order.createdAt()))
-                .toList();
-    }
-
-    /** 自动确认收货扫描：已发货且发货时间早于 {@code before} 的订单。 */
-    List<ShopOrder> findShippedBefore(Instant before);
-
-    /** 自动确认收货有界扫描：已发货、无进行中售后且发货时间早于 {@code before} 的订单，至多 {@code limit} 张。 */
-    default List<ShopOrder> findShippedBefore(Instant before, int limit) {
-        return findShippedBefore(before).stream().limit(Math.max(0, limit)).toList();
-    }
+    List<PendingOrderCandidate> findPendingCandidatesBefore(Instant before, int limit);
 
     /** 自动确认收货轻量扫描：只取已发货、无进行中售后且发货时间早于 {@code before} 的订单 id，至多 {@code limit} 张。 */
-    default List<Long> findShippedIdsBefore(Instant before, int limit) {
-        if (limit <= 0) return List.of();
-        return findShippedBefore(before, limit).stream()
-                .map(ShopOrder::id)
-                .toList();
-    }
+    List<Long> findShippedIdsBefore(Instant before, int limit);
 
     /** 追加一条状态迁移事件。fromStatus 为 null 表示开单事件。 */
     void appendEvent(long orderId, OrderStatus from, OrderStatus to, OrderActor actor,

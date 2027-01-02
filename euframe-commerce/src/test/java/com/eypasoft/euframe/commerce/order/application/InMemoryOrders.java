@@ -195,17 +195,6 @@ public final class InMemoryOrders implements OrderPersistencePort {
     }
 
     @Override
-    public List<ShopOrder> findPendingBefore(Instant before, int limit) {
-        if (limit <= 0) return List.of();
-        return stored.values().stream()
-                .filter(order -> order.status() == OrderStatus.PENDING_PAYMENT)
-                .filter(order -> createdAtById.getOrDefault(order.id(), Instant.EPOCH).isBefore(before))
-                .sorted(Comparator.comparing(order -> createdAtById.getOrDefault(order.id(), Instant.EPOCH)))
-                .limit(limit)
-                .toList();
-    }
-
-    @Override
     public List<PendingOrderCandidate> findPendingCandidatesBefore(Instant before, int limit) {
         if (limit <= 0) return List.of();
         return stored.values().stream()
@@ -215,15 +204,6 @@ public final class InMemoryOrders implements OrderPersistencePort {
                 .limit(limit)
                 .map(order -> new PendingOrderCandidate(
                         order.id(), createdAtById.getOrDefault(order.id(), Instant.EPOCH)))
-                .toList();
-    }
-
-    @Override
-    public List<ShopOrder> findShippedBefore(Instant before) {
-        return stored.values().stream()
-                .filter(order -> order.status() == OrderStatus.SHIPPED)
-                .filter(order -> order.shipment() != null && order.shipment().shippedAt() != null
-                        && order.shipment().shippedAt().isBefore(before))
                 .toList();
     }
 

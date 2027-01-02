@@ -17,9 +17,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -122,7 +120,6 @@ class OrderTimeoutCancellationJobTest {
                 .sweepBatch();
 
         verify(port).findPendingCandidatesBefore(overdueCutoff, OrderTimeoutCancellationJob.BATCH_SIZE);
-        verify(port, never()).findPendingBefore(any(), anyInt());
         verify(lifecycle).cancelOverdue(101L, false);
         verify(lifecycle).cancelOverdue(102L, true);
     }
