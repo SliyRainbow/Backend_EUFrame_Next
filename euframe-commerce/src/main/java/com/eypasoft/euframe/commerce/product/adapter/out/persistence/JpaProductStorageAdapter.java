@@ -16,6 +16,7 @@ import com.eypasoft.euframe.commerce.product.domain.SkuPricing;
 import com.eypasoft.euframe.commerce.shared.adapter.out.persistence.JpaPages;
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.common.utils.SqlLikePatterns;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
@@ -24,7 +25,6 @@ import org.springframework.stereotype.Component;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -211,8 +211,7 @@ class JpaProductStorageAdapter implements ProductPersistencePort {
         String title = rs.getString("title");
         String subtitle = rs.getString("subtitle");
         String coverUrl = rs.getString("cover_url");
-        Timestamp listedTs = rs.getTimestamp("listed_at");
-        Instant listedAt = listedTs == null ? null : listedTs.toInstant();
+        Instant listedAt = JdbcValues.timestampInstant(rs, "listed_at");
         return new JdbcProductCardRow(id, mId, categoryId, title, subtitle, coverUrl, listedAt);
     }
 

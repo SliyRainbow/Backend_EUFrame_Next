@@ -1,12 +1,12 @@
 package com.eypasoft.euframe.user.identity.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.utils.AvatarUrlNormalizer;
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.user.identity.application.port.in.ManageUserBlockUseCase.BlockedUserView;
 import com.eypasoft.euframe.user.identity.application.port.out.UserBlockPersistencePort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
-import java.sql.Timestamp;
 import java.util.List;
 
 @Repository
@@ -27,16 +27,13 @@ public class JdbcUserBlockAdapter implements UserBlockPersistencePort {
                 WHERE b.blocker_id = ?
                 ORDER BY b.created_at DESC
                 LIMIT 200
-                """, (rs, rowNum) -> {
-            Timestamp created = rs.getTimestamp("created_at");
-            return new BlockedUserView(
-                    rs.getLong("blocked_id"),
-                    rs.getString("username"),
-                    rs.getString("nickname"),
-                    AvatarUrlNormalizer.normalizeForResponse(rs.getString("avatar")),
-                    created == null ? null : created.toInstant()
-            );
-        }, blockerId);
+                """, (rs, rowNum) -> new BlockedUserView(
+                rs.getLong("blocked_id"),
+                rs.getString("username"),
+                rs.getString("nickname"),
+                AvatarUrlNormalizer.normalizeForResponse(rs.getString("avatar")),
+                JdbcValues.timestampInstant(rs, "created_at")
+        ), blockerId);
     }
 
     @Override

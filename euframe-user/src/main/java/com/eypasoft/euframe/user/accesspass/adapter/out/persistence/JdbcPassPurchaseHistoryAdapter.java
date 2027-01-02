@@ -2,6 +2,7 @@ package com.eypasoft.euframe.user.accesspass.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.model.PageResult;
 import com.eypasoft.euframe.common.model.PageWindow;
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.user.accesspass.application.port.out.PassPurchaseHistoryPort;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -35,7 +36,7 @@ class JdbcPassPurchaseHistoryAdapter implements PassPurchaseHistoryPort {
                 """, params, (rs, index) -> new Purchase(rs.getLong("id"), rs.getString("purchase_no"),
                 rs.getString("plan_name"), rs.getString("max_rating"), rs.getObject("duration_days", Integer.class),
                 rs.getString("payment_method"), rs.getObject("paid_points", Long.class), rs.getBigDecimal("paid_amount"),
-                rs.getTimestamp("expires_at") == null ? null : rs.getTimestamp("expires_at").toInstant(),
+                JdbcValues.timestampInstant(rs, "expires_at"),
                 rs.getBoolean("expiry_known"), rs.getTimestamp("created_at").toInstant()));
         return PageResult.of(rows, window, total);
     }
