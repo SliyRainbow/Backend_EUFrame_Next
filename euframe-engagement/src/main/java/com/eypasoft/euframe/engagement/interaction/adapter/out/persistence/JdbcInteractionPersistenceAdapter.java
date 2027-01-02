@@ -634,7 +634,6 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
     }
 
     private CommentRecord mapComment(ResultSet rs, int rowNumber) throws SQLException {
-        OffsetDateTime editedAt = rs.getObject("edited_at", OffsetDateTime.class);
         return new CommentRecord(
                 rs.getLong("id"), rs.getLong("user_id"), JdbcValues.nullableLong(rs, "reply_to_user_id"),
                 rs.getString("content_text"), rs.getString("content_html"),
@@ -642,7 +641,7 @@ public class JdbcInteractionPersistenceAdapter implements InteractionPersistence
                 rs.getLong("like_count"), rs.getBoolean("liked"), mentionIds(rs), List.of(),
                 rs.getBoolean("author_in_good_standing"),
                 rs.getString("guest_author_name"), rs.getString("guest_reply_to_name"),
-                0L, rs.getBoolean("pinned"), editedAt == null ? null : editedAt.toInstant()
+                0L, rs.getBoolean("pinned"), JdbcValues.offsetInstant(rs, "edited_at")
         );
     }
 

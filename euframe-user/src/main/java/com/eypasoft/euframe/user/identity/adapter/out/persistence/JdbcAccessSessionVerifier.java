@@ -2,6 +2,7 @@ package com.eypasoft.euframe.user.identity.adapter.out.persistence;
 
 import com.eypasoft.euframe.common.security.AuthenticatedAccount;
 import com.eypasoft.euframe.common.security.AuthenticatedSession;
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.security.OpaqueCredentials;
 import com.eypasoft.euframe.user.api.AccessSessionVerifier;
 import com.eypasoft.euframe.user.api.IdentityAccountView;
@@ -94,7 +95,6 @@ public class JdbcAccessSessionVerifier implements AccessSessionVerifier {
         byte[] hash = OpaqueCredentials.digest(rawToken);
         record MatchedToken(long tokenId, Instant lastUsedAt, AuthenticatedAccount account) { }
         var matched = jdbc.query(AUTHENTICATE_PERSONAL_TOKEN_SQL, Map.of("hash", hash), (row, rowNumber) -> {
-            Timestamp lastUsed = row.getTimestamp("last_used_at");
             long sessionId = row.getLong("session_id");
             AuthenticatedAccount account = new AuthenticatedSession(
                     new IdentityAccountView(
@@ -102,7 +102,7 @@ public class JdbcAccessSessionVerifier implements AccessSessionVerifier {
                             null, null,
                             row.getString("role"), row.getInt("status"), row.getLong("token_version"), null),
                     sessionId, true);
-            return new MatchedToken(row.getLong("token_id"), lastUsed == null ? null : lastUsed.toInstant(), account);
+            return new MatchedToken(row.getLong("token_id"), JdbcValues.timestampInstant(row, "last_used_at"), account);
         }).stream().findFirst();
 
         if (matched.isEmpty()) return Optional.empty();

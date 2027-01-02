@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.user.developer.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.user.developer.application.port.in.ManageOAuthAuthorizations.AuthorizedApplication;
 import com.eypasoft.euframe.user.developer.application.port.out.OAuthGrantStore;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -110,16 +111,13 @@ public class JdbcOAuthGrantStore implements OAuthGrantStore {
                 JOIN identity.user_account u ON u.id = a.owner_id
                 WHERE g.user_id = :user
                 ORDER BY g.authorized_at DESC, g.application_id
-                """, Map.of("user", userId), (rs, row) -> {
-            Timestamp lastUsed = rs.getTimestamp("last_used_at");
-            return new AuthorizedApplication(
-                    rs.getObject("application_id", UUID.class),
-                    rs.getString("name"),
-                    rs.getString("username"),
-                    rs.getString("nickname"),
-                    rs.getTimestamp("authorized_at").toInstant(),
-                    lastUsed == null ? null : lastUsed.toInstant());
-        });
+                """, Map.of("user", userId), (rs, row) -> new AuthorizedApplication(
+                rs.getObject("application_id", UUID.class),
+                rs.getString("name"),
+                rs.getString("username"),
+                rs.getString("nickname"),
+                rs.getTimestamp("authorized_at").toInstant(),
+                JdbcValues.timestampInstant(rs, "last_used_at")));
     }
 
     @Override

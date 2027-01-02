@@ -1,5 +1,6 @@
 package com.eypasoft.euframe.user.developer.adapter.out.persistence;
 
+import com.eypasoft.euframe.common.utils.JdbcValues;
 import com.eypasoft.euframe.user.developer.application.port.in.ManagePersonalAccessTokens.PersonalToken;
 import com.eypasoft.euframe.user.developer.application.port.out.PersonalAccessTokenStore;
 import org.springframework.jdbc.core.RowMapper;
@@ -16,16 +17,13 @@ import java.util.Optional;
 @Repository
 public class JdbcPersonalAccessTokenStore implements PersonalAccessTokenStore {
 
-    private static final RowMapper<PersonalToken> PERSONAL_TOKEN = (rs, row) -> {
-        Timestamp lastUsed = rs.getTimestamp("last_used_at");
-        return new PersonalToken(
-                Long.toString(rs.getLong("id")),
-                rs.getString("name"),
-                rs.getString("token_prefix"),
-                rs.getTimestamp("created_at").toInstant(),
-                rs.getTimestamp("expires_at").toInstant(),
-                lastUsed == null ? null : lastUsed.toInstant());
-    };
+    private static final RowMapper<PersonalToken> PERSONAL_TOKEN = (rs, row) -> new PersonalToken(
+            Long.toString(rs.getLong("id")),
+            rs.getString("name"),
+            rs.getString("token_prefix"),
+            rs.getTimestamp("created_at").toInstant(),
+            rs.getTimestamp("expires_at").toInstant(),
+            JdbcValues.timestampInstant(rs, "last_used_at"));
 
     private final NamedParameterJdbcTemplate jdbc;
 
