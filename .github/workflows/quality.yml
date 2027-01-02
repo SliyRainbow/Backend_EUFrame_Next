@@ -35,10 +35,16 @@ jobs:
           java-version: '21'
           cache: maven
 
-      # maven-checkstyle-plugin 绑定在 validate 阶段，test-compile 会自动对全量 26 个模块执行
-      # Checkstyle 检查与源码/测试编译，同时预热 Maven 仓库缓存供后续并行分片复用。
-      - name: Compile and check style
-        run: mvn -B --no-transfer-progress -T 1C test-compile
+      # maven-checkstyle-plugin 绑定在 validate 阶段，-DskipTests install 会对全量 26 个模块执行
+      # Checkstyle 检查、主代码/测试代码编译与打包，并将 com.eypasoft 产物安装到本地仓库供后续分片复用。
+      - name: Compile, check style, and install reactor artifacts
+        run: mvn -B --no-transfer-progress -T 1C -DskipTests install
+
+      - name: Save Maven reactor artifacts
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/com/eypasoft
+          key: maven-reactor-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Set up Node.js for dependency exposure tests
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -95,12 +101,17 @@ jobs:
             run_osv_audit: false
           - shard: server-http-1
             modules: euframe-server
-            test_filter: '%regex[(?:^|.*/)([A-M]|Payment).*HttpIntegrationTest\.class]'
+            test_filter: '%regex[(?:^|.*/)[A-M].*HttpIntegrationTest\.class]'
             needs_minio: false
             run_osv_audit: false
           - shard: server-http-2
             modules: euframe-server
-            test_filter: '*HttpIntegrationTest,MvcDependencyExposureTest,!%regex[(?:^|.*/)([A-M]|Payment).*HttpIntegrationTest\.class]'
+            test_filter: '*HttpIntegrationTest,!%regex[(?:^|.*/)[A-M].*HttpIntegrationTest\.class],!SessionHttpIntegrationTest'
+            needs_minio: false
+            run_osv_audit: false
+          - shard: server-http-3
+            modules: euframe-server
+            test_filter: 'SessionHttpIntegrationTest,MvcDependencyExposureTest'
             needs_minio: false
             run_osv_audit: true
           - shard: server-integration-1
@@ -132,6 +143,13 @@ jobs:
           java-version: '21'
           cache: maven
 
+      - name: Restore Maven reactor artifacts
+        id: maven-reactor-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/com/eypasoft
+          key: maven-reactor-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+
       - name: Cache MinIO integration image
         id: minio-image-cache
         if: matrix.needs_minio
@@ -162,9 +180,13 @@ jobs:
         env:
           SHARD_MODULES: ${{ matrix.modules }}
           SHARD_TEST_FILTER: ${{ matrix.test_filter }}
+          REACTOR_CACHE_HIT: ${{ steps.maven-reactor-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          mvn -B --no-transfer-progress -T 1C -Dmaven.test.skip=true -Dcheckstyle.skip=true install -pl "$SHARD_MODULES" -am
+          if [ "${REACTOR_CACHE_HIT}" != "true" ]; then
+            echo "Maven reactor cache miss; installing upstream modules for ${SHARD_MODULES}."
+            mvn -B --no-transfer-progress -T 1C -Dmaven.test.skip=true -Dcheckstyle.skip=true install -pl "$SHARD_MODULES" -am
+          fi
           args=( -B --no-transfer-progress -Dcheckstyle.skip=true verify -pl "$SHARD_MODULES" )
           if [ -n "$SHARD_TEST_FILTER" ]; then
             args+=( "-Dtest=${SHARD_TEST_FILTER}" -Dsurefire.failIfNoSpecifiedTests=true )
@@ -192,7 +214,7 @@ jobs:
           fi
 
       # OSV 依赖审计需要读取 euframe-server 非迁移测试生成的 Surefire XML 证据报告
-      # （如 MvcDependencyExposureTest / SessionHttpIntegrationTest），因此在 server-http-2 分片中紧随测试执行。
+      # （如 MvcDependencyExposureTest / SessionHttpIntegrationTest），因此在轻量 server-http-3 分片中紧随测试执行。
       - name: Set up Node.js for dependency audit
         if: matrix.run_osv_audit
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
