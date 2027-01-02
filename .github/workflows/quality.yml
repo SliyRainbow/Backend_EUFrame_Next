@@ -103,9 +103,14 @@ jobs:
             test_filter: '*HttpIntegrationTest,MvcDependencyExposureTest,!%regex[(?:^|.*/)([A-M]|Payment).*HttpIntegrationTest\.class]'
             needs_minio: false
             run_osv_audit: true
-          - shard: server-integration
+          - shard: server-integration-1
             modules: euframe-server
-            test_filter: '*IntegrationTest,!*HttpIntegrationTest'
+            test_filter: '%regex[(?:^|.*/)[A-L][^/]*IntegrationTest\.class],!*HttpIntegrationTest'
+            needs_minio: false
+            run_osv_audit: false
+          - shard: server-integration-2
+            modules: euframe-server
+            test_filter: '*IntegrationTest,!%regex[(?:^|.*/)[A-L][^/]*IntegrationTest\.class],!*HttpIntegrationTest'
             needs_minio: false
             run_osv_audit: false
           - shard: server-unit
